@@ -15,6 +15,7 @@ CKB.Task3 = (function () {
   let useTls = location.protocol === "https:";
   let mqttUser = "";
   let mqttPass = "";
+  let apiBase = String(cfg.apiBase || "").trim();
   let mqttState = "offline";
   let mqttDetail = "";
   let myId = `p_${Math.floor(Math.random() * 1e5)}`;
@@ -68,6 +69,51 @@ CKB.Task3 = (function () {
         render(elRef);
     }
   });
+
+  function credentialApiBase() {
+    const value = String(apiBase || cfg.apiBase || "").trim();
+    if (!value) throw new Error("請先設定 Credential API Base URL。");
+    const parsed = new URL(value);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Credential API 必須使用 HTTPS（本機測試可使用 HTTP）。");
+    return parsed.origin;
+  }
+
+  async function requestTemporaryCredentials(room, role, create = false) {
+    const base = credentialApiBase();
+    const endpoint = create ? `${base}/api/rooms` : `${base}/api/rooms/${encodeURIComponent(room)}/join`;
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ role })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Credential API 錯誤（${response.status}）`);
+    if (!data.roomId || !data.playerId || !data.mqtt?.username || !data.mqtt?.password || !data.mqtt?.clientId)
+      throw new Error("Credential API 回傳資料不完整。");
+    myId = data.playerId;
+    mqttUser = data.mqtt.username;
+    mqttPass = data.mqtt.password;
+    roomInput = data.roomId;
+    roleInput = data.role;
+    return data;
+  }
+
+  async function prepareAndJoinRemoteRoom(room, role, create = false) {
+    try {
+      CKB.setStatus(create ? "正在建立遠端房間並取得臨時憑證…" : "正在取得房間臨時憑證…");
+      const data = await requestTemporaryCredentials(room, role, create);
+      pendingJoin = { room: data.roomId, role: data.role };
+      if (mqttState !== "offline") mqttClient.disconnect();
+      connectMqtt();
+      CKB.setStatus(`已取得房間 ${data.roomId} 的臨時憑證，正在連線 Broker…`);
+      if (elRef) render(elRef);
+    } catch (err) {
+      pendingJoin = null;
+      CKB.setStatus("遠端房間加入失敗：" + err.message);
+      alert("遠端房間加入失敗：" + err.message);
+    }
+  }
 
   function subscribeAndAnnounce(r) {
     mqttClient.subscribe(`ckb/v1/rooms/${r.roomId}/state`, 1);
@@ -428,7 +474,7 @@ CKB.Task3 = (function () {
                 <option value="spectator" ${roleInput === "spectator" ? "selected" : ""}>觀戰者（唯讀）</option>
               </select>
             </label>
-            <button class="btn" id="t3-join-remote">加入遠端房間</button>
+            <button class="btn btn-primary" id="t3-create-remote">建立遠端房間</button>\n            <button class="btn" id="t3-join-remote">加入遠端房間</button>
             <button class="btn" id="t3-qr-join">QR 碼／連結加入</button>
           </div>
           <div class="row mt-12">
@@ -585,7 +631,7 @@ CKB.Task3 = (function () {
     const dc = el.querySelector("#t3-disconnect");
     if (dc) dc.onclick = () => mqttClient.disconnect();
     const jr = el.querySelector("#t3-join-remote");
-    if (jr) jr.onclick = joinRemoteRoom;
+    if (jr) jr.onclick = () => prepareAndJoinRemoteRoom(roomInput, roleInput, false);
     const qj = el.querySelector("#t3-qr-join");
     if (qj) qj.onclick = openQrJoinModal;
     const sq = el.querySelector("#t3-show-qr");
