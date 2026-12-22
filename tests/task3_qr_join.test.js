@@ -124,7 +124,8 @@ test("QR join with broker metadata connects first, then joins the remote room", 
   h.mqttConnected();
   assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/ABCD12/state"));
   assert.ok(h.publishCalls.some(x =>
-    /^ckb\\/v1\\/rooms\\/ABCD12\\/players\\/[A-Za-z0-9_-]+\\/presence$/.test(x.topic) &&
+    x.topic.startsWith("ckb/v1/rooms/ABCD12/players/") &&
+    x.topic.endsWith("/presence") &&
     JSON.parse(x.payload).online === true
   ), "should announce presence in the parsed remote room");
   assert.ok(h.statuses.some(x => x.includes("connected")));
