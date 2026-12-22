@@ -24,13 +24,24 @@ CKB.Task3 = (function () {
   let timer = null;
   let elRef = null;
   let scanStream = null;
+  let pendingJoin = null;
 
   const mqttClient = CKB.MqttWs.createClient({
     onState(st, detail) {
       mqttState = st;
       mqttDetail = detail || "";
       CKB.setStatus(`MQTT 狀態：${st}${detail ? "（" + detail + "）" : ""}`);
-      if (st === "connected" && remote) subscribeAndAnnounce(remote);
+      if (st === "connected") {
+        if (pendingJoin) {
+          const next = pendingJoin;
+          pendingJoin = null;
+          roomInput = next.room;
+          roleInput = next.role;
+          joinRemoteRoom();
+        } else if (remote) {
+          subscribeAndAnnounce(remote);
+        }
+      }
       if (elRef && sub === "home") render(elRef);
     },
     onMessage(topic, payload) {
@@ -253,7 +264,7 @@ CKB.Task3 = (function () {
   function openQrShowModal() {
     const code = demo ? demo.roomId : roomInput;
     const ckbUri = CKB.QR.buildJoinUri(cfg.brokerHost || "127.0.0.1", cfg.brokerPort || 1883, code, "player");
-    const webUrl = CKB.QR.buildWebJoinUrl(code, "player");
+    const webUrl = CKB.QR.buildWebJoinUrl(code, "player", cfg.brokerHost, cfg.brokerPort);
     CKB.openModal(`房間 ${code} QR 碼`, `
       <div class="qr-wrap">
         <canvas class="qr-canvas" id="qr-show-canvas"></canvas>
@@ -277,13 +288,33 @@ CKB.Task3 = (function () {
   function applyJoinParsed(parsed) {
     roomInput = parsed.room;
     roleInput = parsed.role;
+    CKB.closeModal();
+
     if (parsed.hasBroker) {
       cfg.brokerHost = parsed.host;
       cfg.brokerPort = parsed.port;
       CKB.Store.saveConfig(cfg);
+      pendingJoin = { room: roomInput, role: roleInput };
+
+      // QR / deep links may point at a different Broker than the current session.
+      // Close the old socket before connecting to the Broker encoded in the link.
+      mqttClient.disconnect();
+      connectMqtt();
+      CKB.setStatus("QR 加入：正在連線至 " + cfg.brokerHost + ":" + cfg.brokerPort + "…");
+      if (elRef) render(elRef);
+      return;
     }
-    CKB.closeModal();
-    startDemo(roleInput, roomInput);
+
+    pendingJoin = null;
+    if (mqttState === "connected") {
+      joinRemoteRoom();
+      return;
+    }
+
+    // Older links contain only a room code. Never disguise them as a local demo.
+    sub = "home";
+    CKB.setStatus("此加入連結未包含 Broker 位址。請設定 Broker 並連線後，再按「加入遠端房間」。");
+    if (elRef) render(elRef);
   }
 
   function openQrJoinModal() {
@@ -604,7 +635,7 @@ CKB.Task3 = (function () {
     render,
     handleHashJoin(hash) {
       const p = CKB.QR.parseJoinText(hash);
-      if (p) startDemo(p.role, p.room);
+      if (p) applyJoinParsed(p);
     },
     leave() { stopCamera(); }
   };
