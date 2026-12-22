@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>C Keyword Battle — C 語言關鍵字學習與競賽（Web 版）</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="主導覽">
+      <div class="brand">
+        <div class="brand-title">C Keyword Battle</div>
+        <div class="brand-sub">單一應用程式 · 三個功能模組</div>
+        <div class="brand-ver">v0.3.0-Web · C11</div>
+      </div>
+      <nav class="nav-list" id="main-nav">
+        <button class="nav-btn active" data-page="dashboard">功能總覽</button>
+        <button class="nav-btn" data-page="task1">任務 1 學習</button>
+        <button class="nav-btn" data-page="task2">任務 2 競賽</button>
+        <button class="nav-btn" data-page="task3">任務 3 多人</button>
+        <button class="nav-btn" data-page="settings">設定</button>
+        <button class="nav-btn" data-page="about">關於</button>
+      </nav>
+    </aside>
+
+    <div class="main-wrap">
+      <main class="content" id="app-content"></main>
+      <footer class="status-bar" id="status-bar">就緒 — 由 Dashboard 或左側導覽進入三個功能模組</footer>
+    </div>
+  </div>
+
+  <!-- 共用 Modal（QR 顯示 / QR 加入 / 相機掃碼） -->
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <div class="modal" role="dialog" aria-modal="true" id="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-title">標題</h3>
+        <button class="btn btn-sm" id="modal-close" aria-label="關閉">關閉</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="js/data.js"></script>
+  <script src="js/qr.js"></script>
+  <script src="js/mqtt_ws.js"></script>
+  <script src="js/task1.js"></script>
+  <script src="js/task2.js"></script>
+  <script src="js/task3.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# Build outputs & binaries
+build/
+dist/
+*.exe
+*.o
+*.obj
+
+# Local user data & secrets
+*.dat
+*.env
+.env
+passwd
+*.pem
+*.key
+
+# Node.js
+server/node_modules/
+node_modules/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
