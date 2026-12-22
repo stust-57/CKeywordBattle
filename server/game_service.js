@@ -11,6 +11,8 @@
 "use strict";
 
 const mqtt = require("mqtt");
+const { createDynamicSecurityManager } = require("./dynamic_security");
+const { createCredentialApiServer } = require("./credential_api");
 global.window = { CKB: {} };
 global.CKB = global.window.CKB;
 require("../web/js/data.js");
@@ -27,6 +29,9 @@ const TICK_MS = 250;
 const MQTT_URL = process.env.MQTT_URL;
 const MQTT_USER = process.env.MQTT_USER || "";
 const MQTT_PASS = process.env.MQTT_PASS || "";
+const DYNSEC_URL = process.env.DYNSEC_URL || MQTT_URL;
+const DYNSEC_USER = process.env.DYNSEC_USER;
+const DYNSEC_PASS = process.env.DYNSEC_PASS;
 
 if (!MQTT_URL) {
   console.error("ERROR: MQTT_URL env var is required (e.g. mqtts://your-domain:8883)");
@@ -34,6 +39,9 @@ if (!MQTT_URL) {
 }
 
 const rooms = new Map();
+const credentialManager = createDynamicSecurityManager({
+  mqtt, url: DYNSEC_URL, username: DYNSEC_USER, password: DYNSEC_PASS
+});
 
 function validRoomId(s) { return typeof s === "string" && /^[A-Z0-9]{4,12}$/.test(s); }
 function validPlayerId(s) { return typeof s === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(s); }
@@ -66,7 +74,7 @@ function publishJson(client, topic, obj, retain = false) {
   client.publish(topic, payload, { qos: 1, retain });
 }
 
-function broadcastState(client, r) {
+function broadcastState(client, r, retain = true) {
   publishJson(client, `ckb/v1/rooms/${r.roomId}/state`, {
     protocol_version: PROTO_VERSION,
     room_id: r.roomId,
@@ -91,7 +99,7 @@ function broadcastQuestion(client, r) {
   }, false);
 }
 
-function broadcastScoreboard(client, r) {
+function broadcastScoreboard(client, r, retain = true) {
   const list = Array.from(r.players.values())
     .filter((p) => p.role === 0)
     .sort((a, b) => b.score - a.score || b.correct - a.correct || a.playerId.localeCompare(b.playerId))
@@ -108,6 +116,32 @@ function broadcastScoreboard(client, r) {
     round_id: r.roundId,
     ranking: list
   }, true);
+}
+
+function clearRetainedRoomData(client, roomId) {
+  const topics = [
+    `ckb/v1/rooms/${roomId}/state`,
+    `ckb/v1/rooms/${roomId}/scoreboard`
+  ];
+  return Promise.all(topics.map(topic => new Promise((resolve, reject) => {
+    client.publish(topic, "", { qos: 1, retain: true }, err => err ? reject(err) : resolve());
+  })));
+}
+
+async function finishRoom(client, r) {
+  const roomId = r.roomId;
+  // Connected participants receive the final state and ranking as live messages.
+  // Then retained snapshots are tombstoned immediately (0-minute retention).
+  broadcastState(client, r, false);
+  broadcastScoreboard(client, r, false);
+  try {
+    await clearRetainedRoomData(client, roomId);
+    await credentialManager.revokeRoomCredentials(roomId);
+    rooms.delete(roomId);
+    console.log(`[ckb-service] Room ${roomId} cleaned up (retention=0)`);
+  } catch (err) {
+    console.error(`[ckb-service] Room ${roomId} cleanup failed:`, err.message);
+  }
 }
 
 function beginNextRound(client, r) {
@@ -150,6 +184,22 @@ client.on("connect", () => {
 });
 
 client.on("error", (err) => console.error("[ckb-service] MQTT error:", err.message));
+
+credentialManager.ready.then(() => {
+  const api = createCredentialApiServer({
+    credentialManager,
+    rooms,
+    createRoom: roomId => getOrCreateRoom(roomId, ""),
+    webOrigin: process.env.WEB_ORIGIN || "",
+    rateLimit: Number(process.env.API_RATE_LIMIT) || 30
+  });
+  const port = Number(process.env.API_PORT) || 3000;
+  const host = process.env.API_HOST || "127.0.0.1";
+  api.listen(port, host, () => console.log(`[ckb-api] Credential API listening on ${host}:${port}`));
+}).catch(err => {
+  console.error("[ckb-api] Dynamic Security initialization failed:", err.message);
+  process.exit(1);
+});
 
 client.on("message", (topic, buf) => {
   if (buf.length === 0 || buf.length > MAX_PAYLOAD) return;
