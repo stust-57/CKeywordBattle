@@ -72,8 +72,8 @@ CKB.Task3 = (function () {
 
   function credentialApiBase() {
     const value = String(apiBase || cfg.apiBase || "").trim();
-    if (!value) throw new Error("請先設定 Credential API Base URL。");
-    const parsed = new URL(value);
+    const fallback = `${useTls ? "https" : "http"}://${cfg.brokerHost}`;
+    const parsed = new URL(value || fallback);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Credential API 必須使用 HTTPS（本機測試可使用 HTTP）。");
     return parsed.origin;
   }
@@ -452,7 +452,7 @@ CKB.Task3 = (function () {
             <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="t3-tls" ${useTls ? "checked" : ""}>TLS (WSS)</label>
           </div>
           <div class="row mt-12">
-            <label>Credential API：<input class="input" id="t3-api-base" value="${CKB.esc(apiBase)}" placeholder="https://your-api-domain" style="width:260px;"></label>
+            <label>Credential API（選填）：<input class="input" id="t3-api-base" value="${CKB.esc(apiBase)}" placeholder="https://your-api-domain" style="width:260px;"></label>
             <button class="btn" id="t3-disconnect" ${mqttState === "offline" ? "disabled" : ""}>中斷</button>
           </div>
           <div class="row mt-12">
