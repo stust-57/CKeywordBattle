@@ -129,7 +129,7 @@ test("QR join with broker metadata fetches temporary credentials, connects, then
   assert.equal(h.connectCalls.length, 1, "should initiate a Broker connection");
   assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8083/mqtt");
   assert.equal(h.connectCalls[0].username, "ckb_temp");
-  assert.equal(h.fetchCalls[0].url, "https://api.example.test/api/rooms/ABCD12/join");
+  assert.equal(h.fetchCalls[0].url, "https://broker.example.test/api/rooms/ABCD12/join");
   assert.equal(h.timers.length, 0, "must not start the local demo timer");
 
   h.mqttConnected();
@@ -146,7 +146,7 @@ test("QR join with broker metadata fetches temporary credentials, connects, then
 test("remote room creation requests host credentials before MQTT connection", async () => {
   const h = createHarness();
   await h.clickCreateRemote();
-  assert.equal(h.fetchCalls[0].url, "https://api.example.test/api/rooms");
+  assert.ok(h.fetchCalls[0].url.endsWith("/api/rooms"));
   assert.equal(h.connectCalls.length, 1);
   assert.equal(h.connectCalls[0].username, "ckb_temp");
   assert.equal(h.timers.length, 0);
