@@ -21,5 +21,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Check JavaScript syntax
+        run: |
+          node --check server/game_service.js
+          node --check server/dynamic_security.js
+          node --check server/credential_api.js
+          node --check web/js/task3.js
+          node --check tests/task3_qr_join.test.js
+          node --check tests/dynamic_security.test.js
+          node --check tests/credential_api.test.js
       - name: Run Task 3 QR join, Dynamic Security, and credential API tests
         run: node --test tests/task3_qr_join.test.js tests/dynamic_security.test.js tests/credential_api.test.js
