@@ -13,6 +13,11 @@
 const mqtt = require("mqtt");
 const { createDynamicSecurityManager } = require("./dynamic_security");
 const { createCredentialApiServer } = require("./credential_api");
+const {
+  buildStatePayload,
+  buildScoreboardPayload,
+  finishRoom: runRoomCleanup
+} = require("./room_cleanup");
 global.window = { CKB: {} };
 global.CKB = global.window.CKB;
 require("../web/js/data.js");
@@ -77,16 +82,8 @@ function publishJson(client, topic, obj, retain = false, callback) {
   client.publish(topic, payload, { qos: 1, retain }, callback);
 }
 
-function broadcastState(client, r, retain = true) {
-  publishJson(client, `ckb/v1/rooms/${r.roomId}/state`, {
-    protocol_version: PROTO_VERSION,
-    room_id: r.roomId,
-    phase: r.phase,
-    host_id: r.hostId,
-    round_id: r.roundId,
-    total_rounds: r.totalRounds,
-    countdown_sec: r.timerMs > 0 ? Math.ceil(r.timerMs / 1000) : 0
-  }, true);
+function broadcastState(client, r, retain = true, callback) {
+  publishJson(client, `ckb/v1/rooms/${r.roomId}/state`, buildStatePayload(r, PROTO_VERSION), retain, callback);
 }
 
 function broadcastQuestion(client, r) {
@@ -102,49 +99,21 @@ function broadcastQuestion(client, r) {
   }, false);
 }
 
-function broadcastScoreboard(client, r, retain = true) {
-  const list = Array.from(r.players.values())
-    .filter((p) => p.role === 0)
-    .sort((a, b) => b.score - a.score || b.correct - a.correct || a.playerId.localeCompare(b.playerId))
-    .map((p, i) => ({
-      rank: i + 1,
-      player_id: p.playerId,
-      nickname: p.nickname,
-      score: p.score,
-      correct: p.correct
-    }));
-  publishJson(client, `ckb/v1/rooms/${r.roomId}/scoreboard`, {
-    protocol_version: PROTO_VERSION,
-    room_id: r.roomId,
-    round_id: r.roundId,
-    ranking: list
-  }, true);
+function broadcastScoreboard(client, r, retain = true, callback) {
+  publishJson(client, `ckb/v1/rooms/${r.roomId}/scoreboard`, buildScoreboardPayload(r, PROTO_VERSION), retain, callback);
 }
 
-function clearRetainedRoomData(client, roomId) {
-  const topics = [
-    `ckb/v1/rooms/${roomId}/state`,
-    `ckb/v1/rooms/${roomId}/scoreboard`
-  ];
-  return Promise.all(topics.map(topic => new Promise((resolve, reject) => {
-    client.publish(topic, "", { qos: 1, retain: true }, err => err ? reject(err) : resolve());
-  })));
-}
-
-async function finishRoom(client, r) {
-  const roomId = r.roomId;
-  // Connected participants receive the final state and ranking as live messages.
-  // Then retained snapshots are tombstoned immediately (0-minute retention).
-  broadcastState(client, r, false);
-  broadcastScoreboard(client, r, false);
-  try {
-    await clearRetainedRoomData(client, roomId);
-    await credentialManager.revokeRoomCredentials(roomId);
-    rooms.delete(roomId);
-    console.log(`[ckb-service] Room ${roomId} cleaned up (retention=0)`);
-  } catch (err) {
-    console.error(`[ckb-service] Room ${roomId} cleanup failed:`, err.message);
-  }
+function finishRoom(client, r) {
+  return runRoomCleanup({
+    client,
+    room: r,
+    rooms,
+    credentialManager,
+    protocolVersion: PROTO_VERSION,
+    maxPayload: MAX_PAYLOAD,
+    log: (msg) => console.log(msg),
+    logError: (msg) => console.error(msg)
+  });
 }
 
 function beginNextRound(client, r) {
