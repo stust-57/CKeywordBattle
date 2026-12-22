@@ -45,7 +45,7 @@ function makeRoleAcl(roomId, playerId, role) {
   return acls;
 }
 
-function createDynamicSecurityManager({ mqtt, url, username, password, timeoutMs = 5000 }) {
+function createDynamicSecurityManager({ mqtt, url, username, password, timeoutMs = 5000, credentialTtlMs = 4 * 60 * 60 * 1000 }) {
   if (!mqtt || typeof mqtt.connect !== "function") throw new TypeError("mqtt client factory is required");
   if (!url || !username || !password) throw new Error("DYNSEC_URL, DYNSEC_USER and DYNSEC_PASS are required");
 
@@ -80,6 +80,8 @@ function createDynamicSecurityManager({ mqtt, url, username, password, timeoutMs
   });
 
   let queue = Promise.resolve();
+  const expiryTimers = new Map();
+  const roomCredentials = new Map();
 
   function request(command) {
     const run = async () => {
@@ -149,24 +151,56 @@ function createDynamicSecurityManager({ mqtt, url, username, password, timeoutMs
       throw err;
     }
 
-    return {
+    const credentials = {
       roomId, playerId, role, username, password, clientId, roleName,
-      expiresAt: null
+      expiresAt: Date.now() + credentialTtlMs
     };
+    if (credentialTtlMs > 0) {
+      const timer = setTimeout(() => {
+        revokeCredentials(credentials).catch((err) => {
+          console.error("[ckb-dynsec] credential expiry revoke failed:", err.message);
+        });
+      }, credentialTtlMs);
+      if (typeof timer.unref === "function") timer.unref();
+      expiryTimers.set(username, timer);
+    }
+    if (!roomCredentials.has(roomId)) roomCredentials.set(roomId, new Map());
+    roomCredentials.get(roomId).set(username, credentials);
+    return credentials;
   }
 
   async function revokeCredentials(credentials) {
     if (!credentials || !credentials.username || !credentials.roleName) return;
+    const timer = expiryTimers.get(credentials.username);
+    if (timer) clearTimeout(timer);
+    expiryTimers.delete(credentials.username);
+    const members = roomCredentials.get(credentials.roomId);
+    if (members) {
+      members.delete(credentials.username);
+      if (members.size === 0) roomCredentials.delete(credentials.roomId);
+    }
     await request({ command: "deleteClient", username: credentials.username });
     await request({ command: "deleteRole", rolename: credentials.roleName });
   }
 
+  async function revokeRoomCredentials(roomId) {
+    const members = roomCredentials.get(roomId);
+    if (!members) return;
+    const credentials = Array.from(members.values());
+    const results = await Promise.allSettled(credentials.map(revokeCredentials));
+    const failures = results.filter((x) => x.status === "rejected");
+    if (failures.length) throw new AggregateError(failures.map((x) => x.reason), "One or more room credentials could not be revoked");
+  }
+
   async function close() {
+    for (const timer of expiryTimers.values()) clearTimeout(timer);
+    expiryTimers.clear();
+    roomCredentials.clear();
     connected = false;
     if (typeof client.end === "function") client.end(true);
   }
 
-  return { ready, issueCredentials, revokeCredentials, close, _request: request };
+  return { ready, issueCredentials, revokeCredentials, revokeRoomCredentials, close, _request: request };
 }
 
 module.exports = {
