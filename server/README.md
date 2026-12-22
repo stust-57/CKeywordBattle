@@ -3,11 +3,15 @@
 本目錄提供 **Mosquitto MQTT Broker（WebSocket + TLS + ACL）** 與 **權威遊戲服務端（`game_service.js`）** 的正式部署範本。
 
 > **安全原則**：請勿把 Broker 密碼、憑證私鑰或 token 寫進前端網頁或桌機版原始碼。
+> 玩家與觀戰者一律使用 **後端自動簽發的臨時 MQTT 憑證**（單場比賽臨時 Player ID），本專案不建立永久使用者帳號。
 
 ## 1. 建立 Mosquitto 帳號與密碼檔
 ```bash
 # 建立權威服務端帳號
 sudo mosquitto_passwd -c /etc/mosquitto/passwd ckb_service
+
+# 建立 Dynamic Security 管理帳號（僅存在後端環境變數，絕不送往前端）
+sudo mosquitto_passwd -b /etc/mosquitto/passwd ckb_dynsec_admin "CHANGE_ME_STRONG_PASSWORD"
 
 # 建立唯讀觀戰帳號（選用）
 sudo mosquitto_passwd -b /etc/mosquitto/passwd ckb_spectator "CHANGE_ME_STRONG_PASSWORD"
@@ -19,7 +23,7 @@ sudo mosquitto_passwd -b /etc/mosquitto/passwd player1 "CHANGE_ME_STRONG_PASSWOR
 ## 2. 套用設定與 TLS 憑證
 1. 將 `mosquitto.conf` 與 `acl.conf` 複製到 `/etc/mosquitto/`。
 2. 將 `mosquitto.conf` 中的 `YOUR_DOMAIN` 替換為您的網域（可用 Let's Encrypt `certbot` 取得免費 TLS 憑證）。
-3. 開放防火牆連接埠：`8883`（桌機 TLS MQTT）與 `8443`（網頁 WSS）。
+3. 開放防火牆連接埠：`8883`（桌機 TLS MQTT）、`8443`（網頁 WSS）與 Credential API 連接埠（預設 `3000`）。
 4. 重啟服務：
    ```bash
    sudo systemctl restart mosquitto
@@ -36,6 +40,11 @@ npm install
 MQTT_URL=mqtts://YOUR_DOMAIN:8883 \
 MQTT_USER=ckb_service \
 MQTT_PASS=YOUR_SERVICE_PASSWORD \
+DYNSEC_USER=ckb_dynsec_admin \
+DYNSEC_PASS=YOUR_DYNSEC_ADMIN_PASSWORD \
+WEB_ORIGIN=https://YOUR_WEB_DOMAIN \
+API_HOST=0.0.0.0 \
+API_PORT=3000 \
 node game_service.js
 ```
 Windows PowerShell：
@@ -43,10 +52,65 @@ Windows PowerShell：
 $env:MQTT_URL="mqtts://YOUR_DOMAIN:8883"
 $env:MQTT_USER="ckb_service"
 $env:MQTT_PASS="YOUR_SERVICE_PASSWORD"
+$env:DYNSEC_USER="ckb_dynsec_admin"
+$env:DYNSEC_PASS="YOUR_DYNSEC_ADMIN_PASSWORD"
+$env:WEB_ORIGIN="https://YOUR_WEB_DOMAIN"
+$env:API_HOST="0.0.0.0"
+$env:API_PORT="3000"
 node game_service.js
 ```
 
-## 4. 部署網頁版至 GitHub Pages / Cloudflare Pages
+### 環境變數說明
+
+| 變數 | 必填 | 預設值 | 說明 |
+|---|---|---|---|
+| `MQTT_URL` | 是 | — | 權威服務端連線的 Broker（如 `mqtts://YOUR_DOMAIN:8883`）。未設定時服務端直接退出。 |
+| `MQTT_USER` / `MQTT_PASS` | 依 Broker 設定 | 空 | 服務端帳號（`acl.conf` 的 `ckb_service`）。 |
+| `DYNSEC_URL` | 否 | 同 `MQTT_URL` | Dynamic Security 控制連線。 |
+| `DYNSEC_USER` / `DYNSEC_PASS` | 是 | — | Dynamic Security 管理帳密（只存在後端環境變數）。**未設定時 `game_service.js` 啟動即失敗**（`dynamic_security.js` 明確要求三者齊全）。 |
+| `WEB_ORIGIN` | 前端（瀏覽器）使用 API 時必填 | 空 | 允許呼叫 Credential API 的網頁來源（CORS）。未設定時，任何帶 `Origin` 標頭的瀏覽器請求都會收到 403；無 Origin 的伺服器端呼叫（curl）仍可通行。 |
+| `API_HOST` / `API_PORT` | 否 | `127.0.0.1` / `3000` | Credential API 監聽位址。公開部署需 `API_HOST=0.0.0.0` 並由反向代理／防火牆保護。 |
+| `API_RATE_LIMIT` | 否 | `30` | 每 IP 每分鐘最多請求數。 |
+
+> **啟動順序**：Credential API 在「Broker 已連線」且「Dynamic Security 已就緒」之後才會監聽；
+> 這兩個前置條件之一未滿足前，API 不會啟動。Dynamic Security 初始化失敗會使整個服務端退出。
+
+## 4. Credential API（臨時憑證簽發）
+
+| Endpoint | 方法 | 說明 |
+|---|---|---|
+| `/api/rooms` | POST | 建立新房間並為建立者簽發臨時玩家憑證。回應 201。 |
+| `/api/rooms/{roomId}/join` | POST | 加入既有房間（`body.role` 可為 `player`／`spectator`）。房間不存在時 404。 |
+
+回應欄位：
+
+```json
+{
+  "roomId": "ROOM12",
+  "playerId": "p_ABC...",
+  "role": "player",
+  "mqtt": { "username": "ckb_ROOM12_p_ABC...", "password": "<random>", "clientId": "ckb_p_ABC..." },
+  "expiresAt": 1799999999999
+}
+```
+
+- 憑證由後端依玩家角色動態建立 Dynamic Security role 與 MQTT client（`dynamic_security.js`），到期自動撤銷。
+- 比賽結束（FINISHED）：最終 state 與 scoreboard 先以 **live（non-retained）QoS 1** 送達已訂閱玩家、等待 Broker ACK 後，才清除 retained state／scoreboard（tombstone）、撤銷該房間全部憑證並刪除房間資料（**保留時間 0 分鐘**，實作於 `room_cleanup.js`，測試於 `tests/room_cleanup.test.js`）。
+- QR Code 不包含 MQTT 密碼；前端（`web/js/task3.js`）建立／加入遠端房間時先向 Credential API 取得臨時憑證，再以該憑證連線 Broker。
+
+## 5. 部署網頁版至 GitHub Pages / Cloudflare Pages
 - **GitHub Pages**：將 `web/` 內容推送至分支並於 Settings → Pages 啟用 HTTPS。
 - **Cloudflare Pages**：連結 Repo，Build output directory 設為 `web`（Build command 留空即可）。
 - 部署完成後，網頁會自動使用 `https://...#join?room=...` 產生可掃描 QR 碼，手機掃描即可開啟並啟用相機掃碼。
+
+## 6. 尚待真實 Broker 環境驗收（Mock 測試不能替代）
+
+下列項目必須在真實 Mosquitto + Dynamic Security Plugin 環境驗證（W2.3 之後的階段）：
+
+1. Mosquitto Dynamic Security Plugin 已安裝，控制主題 `$CONTROL/dynamic-security/v1` 可正常 `createRole`／`createClient`／`deleteClient`／`deleteRole`。
+2. Dynamic Security 管理帳號僅存在後端環境變數，且只能存取 `$CONTROL/#`。
+3. **既有 `acl.conf` 的 `pattern write ... players/%u/answer` 是靜態寬鬆規則**：啟用 Dynamic Security Plugin 後，靜態 ACL 與動態 ACL 會併合（union），該 pattern 會把 answer 發布權給任何使用者（包含動態簽發的觀戰者帳號）。啟用 Plugin 前必須移除此靜態 pattern write 規則，並驗證觀戰者無法發布 answer。
+4. 玩家無法跨房間發布、無法冒用他人 playerId（憑證綁定 clientid `ckb_{playerId}`）。
+5. 過期憑證重連被 Broker 拒絕；前端重連不無限重播過期憑證（W2.4）。
+6. Game Service 重啟後，不會留下舊房間的 retained 資料（W2.5；目前 `mosquitto.conf` 的 `persistence true` 會讓 retained 資料落碟，需補啟動時清掃）。
+7. 公開 Broker 網域、WSS 連接埠、TLS 憑證與 Game Service 部署位置（W2.7）。
