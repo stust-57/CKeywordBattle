@@ -85,8 +85,8 @@ function createCredentialApiServer({
 
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin || "";
-    if (webOrigin && origin && origin !== webOrigin) return json(res, 403, { error: "Origin not allowed" });
-    if (origin && (!webOrigin || origin === webOrigin)) {
+    if (origin && origin !== webOrigin) return json(res, 403, { error: "Origin not allowed" });
+    if (origin && webOrigin && origin === webOrigin) {
       res.setHeader("access-control-allow-origin", origin);
       res.setHeader("vary", "Origin");
       res.setHeader("access-control-allow-methods", "POST, OPTIONS");
