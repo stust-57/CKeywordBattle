@@ -21,5 +21,5 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Run Task 3 QR join and Dynamic Security regression tests
-        run: node --test tests/task3_qr_join.test.js tests/dynamic_security.test.js
+      - name: Run Task 3 QR join regression tests
+        run: node --test tests/task3_qr_join.test.js

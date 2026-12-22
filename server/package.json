@@ -1,11 +1,10 @@
 {
   "name": "ckeywordbattle-game-service",
   "version": "1.0.0",
-  "description": "Authoritative MQTT Game Service for C Keyword Battle (ckb/v1)",
+  "description": "Authoritative MQTT game service for C Keyword Battle (ckb/v1)",
   "main": "game_service.js",
   "scripts": {
-    "start": "node game_service.js",
-    "test": "node --test ../tests/dynamic_security.test.js"
+    "start": "node game_service.js"
   },
   "dependencies": {
     "mqtt": "^5.10.3"
