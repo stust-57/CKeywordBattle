@@ -73,8 +73,9 @@ function createHarness() {
     URL,
     fetch: async (url, options) => {
       fetchCalls.push({ url, options });
-      const tail = String(url).split("/api/rooms/")[1] || "";\n      const match = tail.endsWith("/join") ? tail.slice(0, -5) : null;
-      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match ? match[1] : "NEWROOM88", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123" } }; } };
+      const tail = String(url).split("/api/rooms/")[1] || "";
+      const match = tail.endsWith("/join") ? tail.slice(0, -5) : null;
+      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match || "NEWROOM88", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123" } }; } };
     },
     document: { getElementById: element },
     URLSearchParams,
