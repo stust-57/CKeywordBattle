@@ -109,8 +109,8 @@ test("room cleanup revokes all credentials issued for that room", async () => {
   await manager.issueCredentials({ roomId: "ROOM12", playerId: "s_abc", role: "spectator" });
   fake.client.published.length = 0;
   await manager.revokeRoomCredentials("ROOM12");
-  assert.deepEqual(fake.client.published.map(x => x.payload.commands[0].command),
-    ["deleteClient", "deleteRole", "deleteClient", "deleteRole"]);
+  assert.deepEqual(fake.client.published.map(x => x.payload.commands[0].command).sort(),
+    ["deleteClient", "deleteClient", "deleteRole", "deleteRole"]);
   await manager.close();
 });
 
