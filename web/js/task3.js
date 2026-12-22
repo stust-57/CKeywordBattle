@@ -378,7 +378,7 @@ CKB.Task3 = (function () {
     document.getElementById("qr-join-go").onclick = () => {
       const p = CKB.QR.parseJoinText(input.value);
       if (!p) return alert("格式不正確，請輸入有效的 QR 連結或 4–12 碼英數房間碼。");
-      applyJoinParsed(p);
+      return applyJoinParsed(p);
     };
     document.getElementById("qr-join-paste").onclick = async () => {
       try {
