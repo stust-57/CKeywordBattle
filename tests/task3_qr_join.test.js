@@ -93,7 +93,7 @@ function createHarness() {
   context.window = context;
   vm.createContext(context);
 
-  for (const file of ["web/js/qr.js", "web/js/task3.js"]) {
+  for (const file of ["web/js/data.js", "web/js/qr.js", "web/js/task3.js"]) {
     const source = fs.readFileSync(path.join(sourceRoot, file), "utf8");
     vm.runInContext(source, context, { filename: file });
   }
@@ -124,7 +124,8 @@ test("QR join with broker metadata connects first, then joins the remote room", 
   h.mqttConnected();
   assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/ABCD12/state"));
   assert.ok(h.publishCalls.some(x =>
-    x.topic === "ckb/v1/rooms/ABCD12/players/" + x.topic.split("/")[5] + "/presence"
+    /^ckb\\/v1\\/rooms\\/ABCD12\\/players\\/[A-Za-z0-9_-]+\\/presence$/.test(x.topic) &&
+    JSON.parse(x.payload).online === true
   ), "should announce presence in the parsed remote room");
   assert.ok(h.statuses.some(x => x.includes("connected")));
   assert.ok(!h.statuses.some(x => x.includes("示範房間 ABCD12")));
