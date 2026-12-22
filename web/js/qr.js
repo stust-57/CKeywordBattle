@@ -227,9 +227,19 @@ CKB.QR = (function () {
     return `ckb://join?host=${encodeURIComponent(host)}&port=${port}&room=${r}&role=${role === "spectator" ? "spectator" : "player"}`;
   }
 
-  function buildWebJoinUrl(room, role) {
+  function buildWebJoinUrl(room, role, host, port) {
     const base = location.href.split("#")[0];
-    return `${base}#join?room=${encodeURIComponent(room)}&role=${role === "spectator" ? "spectator" : "player"}`;
+    const params = new URLSearchParams({
+      room: String(room || "").trim().toUpperCase(),
+      role: role === "spectator" ? "spectator" : "player"
+    });
+    const brokerHost = String(host || "").trim();
+    const brokerPort = Number(port);
+    if (brokerHost && brokerPort >= 1 && brokerPort <= 65535) {
+      params.set("host", brokerHost);
+      params.set("port", String(brokerPort));
+    }
+    return `${base}#join?${params.toString()}`;
   }
 
   function parseJoinText(raw) {
@@ -241,15 +251,14 @@ CKB.QR = (function () {
       const room = (p.get("room") || "").toUpperCase();
       if (!/^[A-Z0-9]{4,12}$/.test(room)) return null;
       const role = p.get("role") === "spectator" ? "spectator" : "player";
-      const host = p.get("host") || "";
-      const port = parseInt(p.get("port") || "", 10);
-      return {
-        room,
-        role,
-        host,
-        port: port >= 1 && port <= 65535 ? port : 0,
-        hasBroker: Boolean(host && port >= 1 && port <= 65535)
-      };
+      const host = (p.get("host") || "").trim();
+      const rawPort = p.get("port") || "";
+      const port = /^\d+$/.test(rawPort) ? Number(rawPort) : 0;
+      const hasBroker = Boolean(host && port >= 1 && port <= 65535);
+      // Reject partial or unsafe Broker metadata instead of silently downgrading it.
+      if ((host || rawPort) && !hasBroker) return null;
+      if (/[\s/?#@]/.test(host)) return null;
+      return { room, role, host, port, hasBroker };
     }
     const upper = t.toUpperCase();
     if (/^[A-Z0-9]{4,12}$/.test(upper))
