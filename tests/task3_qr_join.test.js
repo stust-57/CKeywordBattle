@@ -14,7 +14,7 @@ function createHarness() {
   const statuses = [];
   const connectCalls = [];
   const subscribeCalls = [];
-  const publishCalls = [];
+  const publishCalls = [];\n  const fetchCalls = [];
   const timers = [];
   const modalElements = new Map();
   let mqttCallbacks;
@@ -39,7 +39,7 @@ function createHarness() {
     querySelectorAll() { return []; }
   };
 
-  const config = { nickname: "Tester", brokerHost: "localhost", brokerPort: 8083 };
+  const config = { nickname: "Tester", brokerHost: "localhost", brokerPort: 8083, apiBase: "https://api.example.test" };
   const CKB = {
     Store: {
       getConfig: () => ({ ...config }),
@@ -68,7 +68,7 @@ function createHarness() {
     CKB,
     window: null,
     location: { protocol: "https:", href: "https://example.test/CKeywordBattle/" },
-    navigator: {},
+    navigator: {},\n    URL,\n    fetch: async (url, options) => {\n      fetchCalls.push({ url, options });\n      const match = String(url).match(/\\/api\\/rooms\\/([A-Z0-9]{4,12})\\/join$/);\n      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match ? match[1] : "NEWROOM88", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123" } }; } };\n    },
     document: { getElementById: element },
     URLSearchParams,
     TextEncoder,
@@ -101,7 +101,7 @@ function createHarness() {
   CKB.Task3.render(root);
 
   return {
-    CKB, root, statuses, connectCalls, subscribeCalls, publishCalls, timers,
+    CKB, root, statuses, connectCalls, subscribeCalls, publishCalls, fetchCalls, timers,
     mqttConnected() { mqttCallbacks.onState("connected", "test broker connected"); },
     clickQrJoin(value) {
       root.querySelector("#t3-qr-join").onclick();
@@ -113,12 +113,12 @@ function createHarness() {
   };
 }
 
-test("QR join with broker metadata connects first, then joins the remote room", () => {
+test("QR join with broker metadata fetches temporary credentials, connects, then joins", async () => {
   const h = createHarness();
-  h.clickQrJoin("https://example.test/#join?room=ABCD12&role=player&host=broker.example.test&port=8083");
+  await h.clickQrJoin("https://example.test/#join?room=ABCD12&role=player&host=broker.example.test&port=8083");
 
   assert.equal(h.connectCalls.length, 1, "should initiate a Broker connection");
-  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8083/mqtt");
+  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8083/mqtt");\n  assert.equal(h.connectCalls[0].username, "ckb_temp");\n  assert.equal(h.fetchCalls[0].url, "https://api.example.test/api/rooms/ABCD12/join");
   assert.equal(h.timers.length, 0, "must not start the local demo timer");
 
   h.mqttConnected();
@@ -132,18 +132,29 @@ test("QR join with broker metadata connects first, then joins the remote room", 
   assert.ok(!h.statuses.some(x => x.includes("示範房間 ABCD12")));
 });
 
-test("legacy room-only links never silently enter local demo mode", () => {
+test("remote room creation requests host credentials before MQTT connection", async () => {
   const h = createHarness();
-  h.clickQrJoin("https://example.test/#join?room=ROOM88&role=spectator");
+  await h.clickCreateRemote();
+  assert.equal(h.fetchCalls[0].url, "https://api.example.test/api/rooms");
+  assert.equal(h.connectCalls.length, 1);
+  assert.equal(h.connectCalls[0].username, "ckb_temp");
+  assert.equal(h.timers.length, 0);
+  h.mqttConnected();
+  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/NEWROOM88/state"));
+});
+
+test("legacy room-only links never silently enter local demo mode", async () => {
+  const h = createHarness();
+  await h.clickQrJoin("https://example.test/#join?room=ROOM88&role=spectator");
 
   assert.equal(h.connectCalls.length, 0, "legacy link has no Broker metadata");
   assert.equal(h.timers.length, 0, "must not start demo for a remote-room link");
   assert.ok(!h.statuses.some(x => x.includes("示範房間 ROOM88")));
 });
 
-test("hash deep link with Broker metadata follows the remote join path", () => {
+test("hash deep link with Broker metadata follows the remote join path", async () => {
   const h = createHarness();
-  h.CKB.Task3.handleHashJoin("#join?room=HASH77&role=player&host=broker.example.test&port=8083");
+  await h.CKB.Task3.handleHashJoin("#join?room=HASH77&role=player&host=broker.example.test&port=8083");
 
   assert.equal(h.connectCalls.length, 1);
   assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8083/mqtt");
