@@ -68,10 +68,13 @@ function getOrCreateRoom(roomId, creatorId) {
   return rooms.get(roomId);
 }
 
-function publishJson(client, topic, obj, retain = false) {
+function publishJson(client, topic, obj, retain = false, callback) {
   const payload = JSON.stringify(obj);
-  if (payload.length > MAX_PAYLOAD) return;
-  client.publish(topic, payload, { qos: 1, retain });
+  if (payload.length > MAX_PAYLOAD) {
+    if (callback) callback(new Error("MQTT payload too large"));
+    return;
+  }
+  client.publish(topic, payload, { qos: 1, retain }, callback);
 }
 
 function broadcastState(client, r, retain = true) {
@@ -177,15 +180,13 @@ const client = mqtt.connect(MQTT_URL, {
   clean: true
 });
 
-client.on("connect", () => {
-  console.log(`[ckb-service] Connected to ${MQTT_URL}`);
-  client.subscribe("ckb/v1/rooms/+/players/+/presence", { qos: 1 });
-  client.subscribe("ckb/v1/rooms/+/players/+/answer", { qos: 1 });
-});
+let brokerConnected = false;
+let dynsecReady = false;
+let apiStarted = false;
 
-client.on("error", (err) => console.error("[ckb-service] MQTT error:", err.message));
-
-credentialManager.ready.then(() => {
+function startCredentialApiWhenReady() {
+  if (!brokerConnected || !dynsecReady || apiStarted) return;
+  apiStarted = true;
   const api = createCredentialApiServer({
     credentialManager,
     rooms,
@@ -196,6 +197,21 @@ credentialManager.ready.then(() => {
   const port = Number(process.env.API_PORT) || 3000;
   const host = process.env.API_HOST || "127.0.0.1";
   api.listen(port, host, () => console.log(`[ckb-api] Credential API listening on ${host}:${port}`));
+}
+
+client.on("connect", () => {
+  brokerConnected = true;
+  console.log(`[ckb-service] Connected to ${MQTT_URL}`);
+  client.subscribe("ckb/v1/rooms/+/players/+/presence", { qos: 1 });
+  client.subscribe("ckb/v1/rooms/+/players/+/answer", { qos: 1 });
+  startCredentialApiWhenReady();
+});
+
+client.on("error", (err) => console.error("[ckb-service] MQTT error:", err.message));
+
+credentialManager.ready.then(() => {
+  dynsecReady = true;
+  startCredentialApiWhenReady();
 }).catch(err => {
   console.error("[ckb-api] Dynamic Security initialization failed:", err.message);
   process.exit(1);
@@ -290,8 +306,7 @@ setInterval(() => {
       if (r.roundId >= r.totalRounds) {
         r.phase = 4; // FINISHED
         r.timerMs = 0;
-        broadcastState(client, r);
-        broadcastScoreboard(client, r);
+        void finishRoom(client, r);
       } else {
         beginNextRound(client, r);
       }
