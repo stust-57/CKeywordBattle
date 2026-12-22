@@ -235,7 +235,12 @@ CKB.QR = (function () {
     });
     const brokerHost = String(host || "").trim();
     const brokerPort = Number(port);
-    if (brokerHost && brokerPort >= 1 && brokerPort <= 65535) {
+    const normalizedHost = brokerHost.toLowerCase();
+    const isLoopback = normalizedHost === "localhost" ||
+      normalizedHost.endsWith(".localhost") ||
+      normalizedHost === "::1" || normalizedHost === "[::1]" ||
+      /^127(?:\\.\\d{1,3}){3}$/.test(normalizedHost);
+    if (brokerHost && !isLoopback && brokerPort >= 1 && brokerPort <= 65535) {
       params.set("host", brokerHost);
       params.set("port", String(brokerPort));
     }
