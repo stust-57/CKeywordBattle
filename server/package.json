@@ -4,7 +4,8 @@
   "description": "Authoritative MQTT game service for C Keyword Battle (ckb/v1)",
   "main": "game_service.js",
   "scripts": {
-    "start": "node game_service.js"
+    "start": "node game_service.js",
+    "test": "node --test ../tests/dynamic_security.test.js ../tests/credential_api.test.js"
   },
   "dependencies": {
     "mqtt": "^5.10.3"
