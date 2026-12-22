@@ -669,7 +669,7 @@ CKB.Task3 = (function () {
     render,
     handleHashJoin(hash) {
       const p = CKB.QR.parseJoinText(hash);
-      if (p) applyJoinParsed(p);
+      if (p) return applyJoinParsed(p);
     },
     leave() { stopCamera(); }
   };
