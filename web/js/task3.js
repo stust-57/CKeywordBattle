@@ -341,26 +341,17 @@ CKB.Task3 = (function () {
       cfg.brokerHost = parsed.host;
       cfg.brokerPort = parsed.port;
       CKB.Store.saveConfig(cfg);
-      pendingJoin = { room: roomInput, role: roleInput };
-
-      // QR / deep links may point at a different Broker than the current session.
-      // Close the old socket before connecting to the Broker encoded in the link.
-      mqttClient.disconnect();
-      connectMqtt();
-      CKB.setStatus("QR 加入：正在連線至 " + cfg.brokerHost + ":" + cfg.brokerPort + "…");
-      if (elRef) render(elRef);
-      return;
+      return prepareAndJoinRemoteRoom(roomInput, roleInput, false);
     }
 
-    pendingJoin = null;
-    if (mqttState === "connected") {
+    if (mqttState === "connected" && mqttUser) {
       joinRemoteRoom();
       return;
     }
 
-    // Older links contain only a room code. Never disguise them as a local demo.
+    pendingJoin = null;
     sub = "home";
-    CKB.setStatus("此加入連結未包含 Broker 位址。請設定 Broker 並連線後，再按「加入遠端房間」。");
+    CKB.setStatus("此加入連結未包含 Broker 位址。請設定 Broker 後，再按「加入遠端房間」。");
     if (elRef) render(elRef);
   }
 
@@ -461,9 +452,7 @@ CKB.Task3 = (function () {
             <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="t3-tls" ${useTls ? "checked" : ""}>TLS (WSS)</label>
           </div>
           <div class="row mt-12">
-            <label>帳號（選填）：<input class="input" id="t3-user" value="${CKB.esc(mqttUser)}" placeholder="依 Broker ACL" style="width:150px;"></label>
-            <label>密碼（不存檔）：<input class="input" id="t3-pass" type="password" value="${CKB.esc(mqttPass)}" placeholder="僅存記憶體" style="width:150px;"></label>
-            <button class="btn btn-primary" id="t3-connect">連線 Broker</button>
+            <label>Credential API：<input class="input" id="t3-api-base" value="${CKB.esc(apiBase)}" placeholder="https://your-api-domain" style="width:260px;"></label>
             <button class="btn" id="t3-disconnect" ${mqttState === "offline" ? "disabled" : ""}>中斷</button>
           </div>
           <div class="row mt-12">
@@ -622,12 +611,10 @@ CKB.Task3 = (function () {
     if (ds) ds.onclick = () => startDemo("spectator", roomInput);
     const tls = el.querySelector("#t3-tls");
     if (tls) tls.onchange = () => { useTls = tls.checked; };
-    const uin = el.querySelector("#t3-user");
-    if (uin) uin.oninput = () => { mqttUser = uin.value; };
-    const pin = el.querySelector("#t3-pass");
-    if (pin) pin.oninput = () => { mqttPass = pin.value; };
-    const cn = el.querySelector("#t3-connect");
-    if (cn) cn.onclick = connectMqtt;
+    const api = el.querySelector("#t3-api-base");
+    if (api) api.onchange = () => { apiBase = api.value.trim(); cfg.apiBase = apiBase; CKB.Store.saveConfig(cfg); };
+    const cr = el.querySelector("#t3-create-remote");
+    if (cr) cr.onclick = () => prepareAndJoinRemoteRoom("", "player", true);
     const dc = el.querySelector("#t3-disconnect");
     if (dc) dc.onclick = () => mqttClient.disconnect();
     const jr = el.querySelector("#t3-join-remote");
