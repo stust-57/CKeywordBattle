@@ -169,3 +169,18 @@ test("shareable web join URL includes Broker host and WebSocket port", () => {
   assert.match(url, /host=broker\.example\.test/);
   assert.match(url, /port=8083/);
 });
+
+test("shareable web join URL never publishes a loopback Broker address", () => {
+  const h = createHarness();
+  for (const host of ["localhost", "127.0.0.1", "127.1.2.3", "::1"]) {
+    const url = h.CKB.QR.buildWebJoinUrl("ROOM99", "player", host, 8083);
+    assert.doesNotMatch(url, /host=/, host + " must not be embedded in a remote QR link");
+    assert.doesNotMatch(url, /port=/);
+  }
+});
+
+test("invalid partial Broker metadata is rejected instead of treated as a room-only link", () => {
+  const h = createHarness();
+  assert.equal(h.CKB.QR.parseJoinText("https://example.test/#join?room=BAD001&host=broker.example.test"), null);
+  assert.equal(h.CKB.QR.parseJoinText("https://example.test/#join?room=BAD001&host=broker.example.test&port=99999"), null);
+});
