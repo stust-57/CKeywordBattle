@@ -1,0 +1,25 @@
+name: W2 Task 3 QR Join Tests
+
+on:
+  push:
+    branches:
+      - "w2/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  task3-qr-join:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run Task 3 QR join regression tests
+        run: node --test tests/task3_qr_join.test.js
