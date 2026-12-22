@@ -14,7 +14,8 @@ function createHarness() {
   const statuses = [];
   const connectCalls = [];
   const subscribeCalls = [];
-  const publishCalls = [];\n  const fetchCalls = [];
+  const publishCalls = [];
+  const fetchCalls = [];
   const timers = [];
   const modalElements = new Map();
   let mqttCallbacks;
@@ -68,7 +69,13 @@ function createHarness() {
     CKB,
     window: null,
     location: { protocol: "https:", href: "https://example.test/CKeywordBattle/" },
-    navigator: {},\n    URL,\n    fetch: async (url, options) => {\n      fetchCalls.push({ url, options });\n      const match = String(url).match(/\\/api\\/rooms\\/([A-Z0-9]{4,12})\\/join$/);\n      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match ? match[1] : "NEWROOM88", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123" } }; } };\n    },
+    navigator: {},
+    URL,
+    fetch: async (url, options) => {
+      fetchCalls.push({ url, options });
+      const match = String(url).match(/\\/api\\/rooms\\/([A-Z0-9]{4,12})\\/join$/);
+      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match ? match[1] : "NEWROOM88", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123" } }; } };
+    },
     document: { getElementById: element },
     URLSearchParams,
     TextEncoder,
@@ -103,11 +110,12 @@ function createHarness() {
   return {
     CKB, root, statuses, connectCalls, subscribeCalls, publishCalls, fetchCalls, timers,
     mqttConnected() { mqttCallbacks.onState("connected", "test broker connected"); },
-    clickQrJoin(value) {
+    async clickQrJoin(value) {
       root.querySelector("#t3-qr-join").onclick();
       element("qr-join-input").value = value;
-      element("qr-join-go").onclick();
+      return element("qr-join-go").onclick();
     },
+    clickCreateRemote() { return root.querySelector("#t3-create-remote").onclick(); },
     clickDemo() { root.querySelector("#t3-demo-play").onclick(); },
     config
   };
@@ -118,7 +126,9 @@ test("QR join with broker metadata fetches temporary credentials, connects, then
   await h.clickQrJoin("https://example.test/#join?room=ABCD12&role=player&host=broker.example.test&port=8083");
 
   assert.equal(h.connectCalls.length, 1, "should initiate a Broker connection");
-  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8083/mqtt");\n  assert.equal(h.connectCalls[0].username, "ckb_temp");\n  assert.equal(h.fetchCalls[0].url, "https://api.example.test/api/rooms/ABCD12/join");
+  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8083/mqtt");
+  assert.equal(h.connectCalls[0].username, "ckb_temp");
+  assert.equal(h.fetchCalls[0].url, "https://api.example.test/api/rooms/ABCD12/join");
   assert.equal(h.timers.length, 0, "must not start the local demo timer");
 
   h.mqttConnected();
