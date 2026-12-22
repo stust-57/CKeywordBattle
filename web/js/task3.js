@@ -269,7 +269,7 @@ CKB.Task3 = (function () {
       <div class="qr-wrap">
         <canvas class="qr-canvas" id="qr-show-canvas"></canvas>
         <div class="muted" style="font-size:12px;word-break:break-all;text-align:center;">${CKB.esc(webUrl)}</div>
-        ${/^(localhost|127(?:\\.\\d{1,3}){3})(?:$|:)/i.test(String(cfg.brokerHost || "")) ? '<p class="muted" style="font-size:12px;">目前 Broker 是本機位址，其他裝置無法透過此 QR 連線。請先設定公開網域與 WSS 連接埠，再分享 QR 碼。</p>' : ""}
+        ${/^(localhost|127(?:[.][0-9]{1,3}){3})(?:$|:)/i.test(String(cfg.brokerHost || "")) ? '<p class="muted" style="font-size:12px;">目前 Broker 是本機位址，其他裝置無法透過此 QR 連線。請先設定公開網域與 WSS 連接埠，再分享 QR 碼。</p>' : ""}
         <div class="row">
           <button class="btn btn-primary btn-sm" id="qr-copy-web">複製網頁加入連結</button>
           <button class="btn btn-sm" id="qr-copy-ckb">複製桌機 ckb:// 連結</button>
