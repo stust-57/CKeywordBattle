@@ -15,6 +15,7 @@ CKB.Task3 = (function () {
   let useTls = location.protocol === "https:";
   let mqttUser = "";
   let mqttPass = "";
+  let apiBase = String(cfg.apiBase || "").trim();
   let mqttState = "offline";
   let mqttDetail = "";
   let myId = `p_${Math.floor(Math.random() * 1e5)}`;
@@ -24,13 +25,24 @@ CKB.Task3 = (function () {
   let timer = null;
   let elRef = null;
   let scanStream = null;
+  let pendingJoin = null;
 
   const mqttClient = CKB.MqttWs.createClient({
     onState(st, detail) {
       mqttState = st;
       mqttDetail = detail || "";
       CKB.setStatus(`MQTT 狀態：${st}${detail ? "（" + detail + "）" : ""}`);
-      if (st === "connected" && remote) subscribeAndAnnounce(remote);
+      if (st === "connected") {
+        if (pendingJoin) {
+          const next = pendingJoin;
+          pendingJoin = null;
+          roomInput = next.room;
+          roleInput = next.role;
+          joinRemoteRoom();
+        } else if (remote) {
+          subscribeAndAnnounce(remote);
+        }
+      }
       if (elRef && sub === "home") render(elRef);
     },
     onMessage(topic, payload) {
@@ -57,6 +69,51 @@ CKB.Task3 = (function () {
         render(elRef);
     }
   });
+
+  function credentialApiBase() {
+    const value = String(apiBase || cfg.apiBase || "").trim();
+    const fallback = `${useTls ? "https" : "http"}://${cfg.brokerHost}`;
+    const parsed = new URL(value || fallback);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Credential API 必須使用 HTTPS（本機測試可使用 HTTP）。");
+    return parsed.origin;
+  }
+
+  async function requestTemporaryCredentials(room, role, create = false) {
+    const base = credentialApiBase();
+    const endpoint = create ? `${base}/api/rooms` : `${base}/api/rooms/${encodeURIComponent(room)}/join`;
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      body: JSON.stringify({ role })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `Credential API 錯誤（${response.status}）`);
+    if (!data.roomId || !data.playerId || !data.mqtt?.username || !data.mqtt?.password || !data.mqtt?.clientId)
+      throw new Error("Credential API 回傳資料不完整。");
+    myId = data.playerId;
+    mqttUser = data.mqtt.username;
+    mqttPass = data.mqtt.password;
+    roomInput = data.roomId;
+    roleInput = data.role;
+    return data;
+  }
+
+  async function prepareAndJoinRemoteRoom(room, role, create = false) {
+    try {
+      CKB.setStatus(create ? "正在建立遠端房間並取得臨時憑證…" : "正在取得房間臨時憑證…");
+      const data = await requestTemporaryCredentials(room, role, create);
+      pendingJoin = { room: data.roomId, role: data.role };
+      if (mqttState !== "offline") mqttClient.disconnect();
+      connectMqtt();
+      CKB.setStatus(`已取得房間 ${data.roomId} 的臨時憑證，正在連線 Broker…`);
+      if (elRef) render(elRef);
+    } catch (err) {
+      pendingJoin = null;
+      CKB.setStatus("遠端房間加入失敗：" + err.message);
+      alert("遠端房間加入失敗：" + err.message);
+    }
+  }
 
   function subscribeAndAnnounce(r) {
     mqttClient.subscribe(`ckb/v1/rooms/${r.roomId}/state`, 1);
@@ -253,11 +310,12 @@ CKB.Task3 = (function () {
   function openQrShowModal() {
     const code = demo ? demo.roomId : roomInput;
     const ckbUri = CKB.QR.buildJoinUri(cfg.brokerHost || "127.0.0.1", cfg.brokerPort || 1883, code, "player");
-    const webUrl = CKB.QR.buildWebJoinUrl(code, "player");
+    const webUrl = CKB.QR.buildWebJoinUrl(code, "player", cfg.brokerHost, cfg.brokerPort);
     CKB.openModal(`房間 ${code} QR 碼`, `
       <div class="qr-wrap">
         <canvas class="qr-canvas" id="qr-show-canvas"></canvas>
         <div class="muted" style="font-size:12px;word-break:break-all;text-align:center;">${CKB.esc(webUrl)}</div>
+        ${/^(localhost|127(?:[.][0-9]{1,3}){3})(?:$|:)/i.test(String(cfg.brokerHost || "")) ? '<p class="muted" style="font-size:12px;">目前 Broker 是本機位址，其他裝置無法透過此 QR 連線。請先設定公開網域與 WSS 連接埠，再分享 QR 碼。</p>' : ""}
         <div class="row">
           <button class="btn btn-primary btn-sm" id="qr-copy-web">複製網頁加入連結</button>
           <button class="btn btn-sm" id="qr-copy-ckb">複製桌機 ckb:// 連結</button>
@@ -277,13 +335,24 @@ CKB.Task3 = (function () {
   function applyJoinParsed(parsed) {
     roomInput = parsed.room;
     roleInput = parsed.role;
+    CKB.closeModal();
+
     if (parsed.hasBroker) {
       cfg.brokerHost = parsed.host;
       cfg.brokerPort = parsed.port;
       CKB.Store.saveConfig(cfg);
+      return prepareAndJoinRemoteRoom(roomInput, roleInput, false);
     }
-    CKB.closeModal();
-    startDemo(roleInput, roomInput);
+
+    if (mqttState === "connected" && mqttUser) {
+      joinRemoteRoom();
+      return;
+    }
+
+    pendingJoin = null;
+    sub = "home";
+    CKB.setStatus("此加入連結未包含 Broker 位址。請設定 Broker 後，再按「加入遠端房間」。");
+    if (elRef) render(elRef);
   }
 
   function openQrJoinModal() {
@@ -309,7 +378,7 @@ CKB.Task3 = (function () {
     document.getElementById("qr-join-go").onclick = () => {
       const p = CKB.QR.parseJoinText(input.value);
       if (!p) return alert("格式不正確，請輸入有效的 QR 連結或 4–12 碼英數房間碼。");
-      applyJoinParsed(p);
+      return applyJoinParsed(p);
     };
     document.getElementById("qr-join-paste").onclick = async () => {
       try {
@@ -383,9 +452,7 @@ CKB.Task3 = (function () {
             <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="t3-tls" ${useTls ? "checked" : ""}>TLS (WSS)</label>
           </div>
           <div class="row mt-12">
-            <label>帳號（選填）：<input class="input" id="t3-user" value="${CKB.esc(mqttUser)}" placeholder="依 Broker ACL" style="width:150px;"></label>
-            <label>密碼（不存檔）：<input class="input" id="t3-pass" type="password" value="${CKB.esc(mqttPass)}" placeholder="僅存記憶體" style="width:150px;"></label>
-            <button class="btn btn-primary" id="t3-connect">連線 Broker</button>
+            <label>Credential API（選填）：<input class="input" id="t3-api-base" value="${CKB.esc(apiBase)}" placeholder="https://your-api-domain" style="width:260px;"></label>
             <button class="btn" id="t3-disconnect" ${mqttState === "offline" ? "disabled" : ""}>中斷</button>
           </div>
           <div class="row mt-12">
@@ -396,7 +463,7 @@ CKB.Task3 = (function () {
                 <option value="spectator" ${roleInput === "spectator" ? "selected" : ""}>觀戰者（唯讀）</option>
               </select>
             </label>
-            <button class="btn" id="t3-join-remote">加入遠端房間</button>
+            <button class="btn btn-primary" id="t3-create-remote">建立遠端房間</button>\n            <button class="btn" id="t3-join-remote">加入遠端房間</button>
             <button class="btn" id="t3-qr-join">QR 碼／連結加入</button>
           </div>
           <div class="row mt-12">
@@ -544,16 +611,14 @@ CKB.Task3 = (function () {
     if (ds) ds.onclick = () => startDemo("spectator", roomInput);
     const tls = el.querySelector("#t3-tls");
     if (tls) tls.onchange = () => { useTls = tls.checked; };
-    const uin = el.querySelector("#t3-user");
-    if (uin) uin.oninput = () => { mqttUser = uin.value; };
-    const pin = el.querySelector("#t3-pass");
-    if (pin) pin.oninput = () => { mqttPass = pin.value; };
-    const cn = el.querySelector("#t3-connect");
-    if (cn) cn.onclick = connectMqtt;
+    const api = el.querySelector("#t3-api-base");
+    if (api) api.onchange = () => { apiBase = api.value.trim(); cfg.apiBase = apiBase; CKB.Store.saveConfig(cfg); };
+    const cr = el.querySelector("#t3-create-remote");
+    if (cr) cr.onclick = () => prepareAndJoinRemoteRoom("", "player", true);
     const dc = el.querySelector("#t3-disconnect");
     if (dc) dc.onclick = () => mqttClient.disconnect();
     const jr = el.querySelector("#t3-join-remote");
-    if (jr) jr.onclick = joinRemoteRoom;
+    if (jr) jr.onclick = () => prepareAndJoinRemoteRoom(roomInput, roleInput, false);
     const qj = el.querySelector("#t3-qr-join");
     if (qj) qj.onclick = openQrJoinModal;
     const sq = el.querySelector("#t3-show-qr");
@@ -604,7 +669,7 @@ CKB.Task3 = (function () {
     render,
     handleHashJoin(hash) {
       const p = CKB.QR.parseJoinText(hash);
-      if (p) startDemo(p.role, p.room);
+      if (p) return applyJoinParsed(p);
     },
     leave() { stopCamera(); }
   };

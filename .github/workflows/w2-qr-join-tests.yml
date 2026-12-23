@@ -1,0 +1,38 @@
+name: W2 Task 3 QR Join Tests
+
+on:
+  push:
+    branches:
+      - "w2/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  task3-qr-join:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check JavaScript syntax
+        run: |
+          node --check server/game_service.js
+          node --check server/dynamic_security.js
+          node --check server/credential_api.js
+          node --check server/room_cleanup.js
+          node --check web/js/task3.js
+          node --check web/js/qr.js
+          node --check tests/task3_qr_join.test.js
+          node --check tests/dynamic_security.test.js
+          node --check tests/credential_api.test.js
+          node --check tests/room_cleanup.test.js
+          node --check tests/acl_conf.test.js
+      - name: Run Task 3 QR join, Dynamic Security, credential API, room cleanup, and ACL tests
+        run: node --test tests/task3_qr_join.test.js tests/dynamic_security.test.js tests/credential_api.test.js tests/room_cleanup.test.js tests/acl_conf.test.js

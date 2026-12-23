@@ -11,6 +11,13 @@
 "use strict";
 
 const mqtt = require("mqtt");
+const { createDynamicSecurityManager } = require("./dynamic_security");
+const { createCredentialApiServer } = require("./credential_api");
+const {
+  buildStatePayload,
+  buildScoreboardPayload,
+  finishRoom: runRoomCleanup
+} = require("./room_cleanup");
 global.window = { CKB: {} };
 global.CKB = global.window.CKB;
 require("../web/js/data.js");
@@ -27,6 +34,9 @@ const TICK_MS = 250;
 const MQTT_URL = process.env.MQTT_URL;
 const MQTT_USER = process.env.MQTT_USER || "";
 const MQTT_PASS = process.env.MQTT_PASS || "";
+const DYNSEC_URL = process.env.DYNSEC_URL || MQTT_URL;
+const DYNSEC_USER = process.env.DYNSEC_USER;
+const DYNSEC_PASS = process.env.DYNSEC_PASS;
 
 if (!MQTT_URL) {
   console.error("ERROR: MQTT_URL env var is required (e.g. mqtts://your-domain:8883)");
@@ -34,6 +44,9 @@ if (!MQTT_URL) {
 }
 
 const rooms = new Map();
+const credentialManager = createDynamicSecurityManager({
+  mqtt, url: DYNSEC_URL, username: DYNSEC_USER, password: DYNSEC_PASS
+});
 
 function validRoomId(s) { return typeof s === "string" && /^[A-Z0-9]{4,12}$/.test(s); }
 function validPlayerId(s) { return typeof s === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(s); }
@@ -60,22 +73,17 @@ function getOrCreateRoom(roomId, creatorId) {
   return rooms.get(roomId);
 }
 
-function publishJson(client, topic, obj, retain = false) {
+function publishJson(client, topic, obj, retain = false, callback) {
   const payload = JSON.stringify(obj);
-  if (payload.length > MAX_PAYLOAD) return;
-  client.publish(topic, payload, { qos: 1, retain });
+  if (payload.length > MAX_PAYLOAD) {
+    if (callback) callback(new Error("MQTT payload too large"));
+    return;
+  }
+  client.publish(topic, payload, { qos: 1, retain }, callback);
 }
 
-function broadcastState(client, r) {
-  publishJson(client, `ckb/v1/rooms/${r.roomId}/state`, {
-    protocol_version: PROTO_VERSION,
-    room_id: r.roomId,
-    phase: r.phase,
-    host_id: r.hostId,
-    round_id: r.roundId,
-    total_rounds: r.totalRounds,
-    countdown_sec: r.timerMs > 0 ? Math.ceil(r.timerMs / 1000) : 0
-  }, true);
+function broadcastState(client, r, retain = true, callback) {
+  publishJson(client, `ckb/v1/rooms/${r.roomId}/state`, buildStatePayload(r, PROTO_VERSION), retain, callback);
 }
 
 function broadcastQuestion(client, r) {
@@ -91,23 +99,21 @@ function broadcastQuestion(client, r) {
   }, false);
 }
 
-function broadcastScoreboard(client, r) {
-  const list = Array.from(r.players.values())
-    .filter((p) => p.role === 0)
-    .sort((a, b) => b.score - a.score || b.correct - a.correct || a.playerId.localeCompare(b.playerId))
-    .map((p, i) => ({
-      rank: i + 1,
-      player_id: p.playerId,
-      nickname: p.nickname,
-      score: p.score,
-      correct: p.correct
-    }));
-  publishJson(client, `ckb/v1/rooms/${r.roomId}/scoreboard`, {
-    protocol_version: PROTO_VERSION,
-    room_id: r.roomId,
-    round_id: r.roundId,
-    ranking: list
-  }, true);
+function broadcastScoreboard(client, r, retain = true, callback) {
+  publishJson(client, `ckb/v1/rooms/${r.roomId}/scoreboard`, buildScoreboardPayload(r, PROTO_VERSION), retain, callback);
+}
+
+function finishRoom(client, r) {
+  return runRoomCleanup({
+    client,
+    room: r,
+    rooms,
+    credentialManager,
+    protocolVersion: PROTO_VERSION,
+    maxPayload: MAX_PAYLOAD,
+    log: (msg) => console.log(msg),
+    logError: (msg) => console.error(msg)
+  });
 }
 
 function beginNextRound(client, r) {
@@ -143,13 +149,42 @@ const client = mqtt.connect(MQTT_URL, {
   clean: true
 });
 
+let brokerConnected = false;
+let dynsecReady = false;
+let apiStarted = false;
+
+function startCredentialApiWhenReady() {
+  if (!brokerConnected || !dynsecReady || apiStarted) return;
+  apiStarted = true;
+  const api = createCredentialApiServer({
+    credentialManager,
+    rooms,
+    createRoom: roomId => getOrCreateRoom(roomId, ""),
+    webOrigin: process.env.WEB_ORIGIN || "",
+    rateLimit: Number(process.env.API_RATE_LIMIT) || 30
+  });
+  const port = Number(process.env.API_PORT) || 3000;
+  const host = process.env.API_HOST || "127.0.0.1";
+  api.listen(port, host, () => console.log(`[ckb-api] Credential API listening on ${host}:${port}`));
+}
+
 client.on("connect", () => {
+  brokerConnected = true;
   console.log(`[ckb-service] Connected to ${MQTT_URL}`);
   client.subscribe("ckb/v1/rooms/+/players/+/presence", { qos: 1 });
   client.subscribe("ckb/v1/rooms/+/players/+/answer", { qos: 1 });
+  startCredentialApiWhenReady();
 });
 
 client.on("error", (err) => console.error("[ckb-service] MQTT error:", err.message));
+
+credentialManager.ready.then(() => {
+  dynsecReady = true;
+  startCredentialApiWhenReady();
+}).catch(err => {
+  console.error("[ckb-api] Dynamic Security initialization failed:", err.message);
+  process.exit(1);
+});
 
 client.on("message", (topic, buf) => {
   if (buf.length === 0 || buf.length > MAX_PAYLOAD) return;
@@ -240,8 +275,7 @@ setInterval(() => {
       if (r.roundId >= r.totalRounds) {
         r.phase = 4; // FINISHED
         r.timerMs = 0;
-        broadcastState(client, r);
-        broadcastScoreboard(client, r);
+        void finishRoom(client, r);
       } else {
         beginNextRound(client, r);
       }
