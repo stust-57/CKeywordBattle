@@ -16,7 +16,7 @@ sudo mosquitto_passwd -b /etc/mosquitto/passwd ckb_dynsec_admin "CHANGE_ME_STRON
 # 建立唯讀觀戰帳號（選用）
 sudo mosquitto_passwd -b /etc/mosquitto/passwd ckb_spectator "CHANGE_ME_STRONG_PASSWORD"
 
-# 建立玩家帳號（%u 必須對應玩家發送的 player_id，ACL 會限制只能寫自己的 answer/presence）
+# 建立玩家帳號（傳統靜態帳號：ACL 只允許寫自己的 presence；answer 發布一律改由後端 Credential API 簽發的臨時 Dynamic Security 憑證授權，勿依賴靜態玩家帳號）
 sudo mosquitto_passwd -b /etc/mosquitto/passwd player1 "CHANGE_ME_STRONG_PASSWORD"
 ```
 
@@ -109,7 +109,7 @@ node game_service.js
 
 1. Mosquitto Dynamic Security Plugin 已安裝，控制主題 `$CONTROL/dynamic-security/v1` 可正常 `createRole`／`createClient`／`deleteClient`／`deleteRole`。
 2. Dynamic Security 管理帳號僅存在後端環境變數，且只能存取 `$CONTROL/#`。
-3. **既有 `acl.conf` 的 `pattern write ... players/%u/answer` 是靜態寬鬆規則**：啟用 Dynamic Security Plugin 後，靜態 ACL 與動態 ACL 會併合（union），該 pattern 會把 answer 發布權給任何使用者（包含動態簽發的觀戰者帳號）。啟用 Plugin 前必須移除此靜態 pattern write 規則，並驗證觀戰者無法發布 answer。
+3. **`acl.conf` 的靜態 answer 寫入規則已收緊（W2.3 完成）**：原來的 `pattern write ... players/%u/answer` 是靜態寬鬆規則——啟用 Dynamic Security Plugin 後靜態 ACL 與動態 ACL 會併合（union），會把 answer 發布權給任何使用者（包含動態簽發的觀戰者帳號）。該規則已從 `server/acl.conf` 移除（回歸測試：`tests/acl_conf.test.js`），answer 發布權改由 Dynamic Security 依角色簽發（player 可、spectator 不可）。剩餘驗收：在真實 Broker + Plugin 環境驗證觀戰者帳號確實無法發布 answer。
 4. 玩家無法跨房間發布、無法冒用他人 playerId（憑證綁定 clientid `ckb_{playerId}`）。
 5. 過期憑證重連被 Broker 拒絕；前端重連不無限重播過期憑證（W2.4）。
 6. Game Service 重啟後，不會留下舊房間的 retained 資料（W2.5；目前 `mosquitto.conf` 的 `persistence true` 會讓 retained 資料落碟，需補啟動時清掃）。
