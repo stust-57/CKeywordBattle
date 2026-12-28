@@ -207,3 +207,25 @@ test("invalid partial Broker metadata is rejected instead of treated as a room-o
   assert.equal(h.CKB.QR.parseJoinText("https://example.test/#join?room=BAD001&host=broker.example.test"), null);
   assert.equal(h.CKB.QR.parseJoinText("https://example.test/#join?room=BAD001&host=broker.example.test&port=99999"), null);
 });
+
+test("buildWebCreateUrl embeds non-loopback Broker metadata and skips loopback", () => {
+  const h = createHarness();
+  const url = h.CKB.QR.buildWebCreateUrl("broker.example.test", 443);
+  assert.match(url, /#create\?/);
+  assert.match(url, /host=broker\.example\.test/);
+  assert.match(url, /port=443/);
+
+  const local = h.CKB.QR.buildWebCreateUrl("127.0.0.1", 8084);
+  assert.equal(local, "https://example.test/CKeywordBattle/#create");
+  assert.equal(h.CKB.QR.parseCreateText("https://example.test/#create?host=bad.test"), null);
+});
+
+test("hash create link updates Broker config, requests host credentials, and connects", async () => {
+  const h = createHarness();
+  await h.CKB.Task3.handleHashCreate("#create?host=broker.example.test&port=443");
+
+  assert.equal(h.fetchCalls.length, 1);
+  assert.match(h.fetchCalls[0].url, /\/api\/rooms$/);
+  assert.equal(h.connectCalls.length, 1);
+  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:443/mqtt");
+});

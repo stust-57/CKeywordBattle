@@ -10,6 +10,16 @@ CKB.Task3 = (function () {
 
   let sub = "home";
   let cfg = CKB.Store.getConfig();
+  if (
+    location.protocol === "https:" &&
+    location.hostname &&
+    !/^(localhost|127(?:[.][0-9]{1,3}){3})$/i.test(location.hostname) &&
+    (!cfg.brokerHost || /^(localhost|127(?:[.][0-9]{1,3}){3})$/i.test(String(cfg.brokerHost)))
+  ) {
+    cfg.brokerHost = location.hostname;
+    cfg.brokerPort = Number(location.port) || 443;
+    CKB.Store.saveConfig(cfg);
+  }
   let roomInput = "RM1001";
   let roleInput = "player";
   let useTls = location.protocol === "https:";
@@ -335,6 +345,35 @@ CKB.Task3 = (function () {
     };
   }
 
+  function openCreateQrModal() {
+    const createUrl = CKB.QR.buildWebCreateUrl(cfg.brokerHost, cfg.brokerPort);
+    CKB.openModal("一掃即開房 QR 碼", `
+      <div class="qr-wrap">
+        <canvas class="qr-canvas" id="qr-create-canvas"></canvas>
+        <div class="muted" style="font-size:12px;word-break:break-all;text-align:center;">${CKB.esc(createUrl)}</div>
+        ${/^(localhost|127(?:[.][0-9]{1,3}){3})(?:$|:)/i.test(String(cfg.brokerHost || "")) ? '<p class="muted" style="font-size:12px;">目前 Broker 是本機位址，其他裝置無法透過此 QR 連線。請先設定公開網域與 WSS 連接埠，再分享 QR 碼。</p>' : ""}
+        <div class="row">
+          <button class="btn btn-primary btn-sm" id="qr-copy-create">複製開房連結</button>
+        </div>
+      </div>`);
+    CKB.QR.renderCanvas(document.getElementById("qr-create-canvas"), createUrl, 240);
+    document.getElementById("qr-copy-create").onclick = () => {
+      navigator.clipboard?.writeText(createUrl);
+      CKB.setStatus("已複製一掃即開房連結");
+    };
+  }
+
+  function handleHashCreate(hash) {
+    const parsed = CKB.QR.parseCreateText(hash);
+    if (!parsed) return;
+    if (parsed.hasBroker) {
+      cfg.brokerHost = parsed.host;
+      cfg.brokerPort = parsed.port;
+      CKB.Store.saveConfig(cfg);
+    }
+    return prepareAndJoinRemoteRoom("", "player", true);
+  }
+
   function applyJoinParsed(parsed) {
     roomInput = parsed.room;
     roleInput = parsed.role;
@@ -468,7 +507,9 @@ CKB.Task3 = (function () {
                 <option value="spectator" ${roleInput === "spectator" ? "selected" : ""}>觀戰者（唯讀）</option>
               </select>
             </label>
-            <button class="btn btn-primary" id="t3-create-remote">建立遠端房間</button>\n            <button class="btn" id="t3-join-remote">加入遠端房間</button>
+            <button class="btn btn-primary" id="t3-create-remote">建立遠端房間</button>
+            <button class="btn" id="t3-show-create-qr">開房 QR 碼</button>
+            <button class="btn" id="t3-join-remote">加入遠端房間</button>
             <button class="btn" id="t3-qr-join">QR 碼／連結加入</button>
           </div>
           <div class="row mt-12">
@@ -626,6 +667,8 @@ CKB.Task3 = (function () {
     if (jr) jr.onclick = () => prepareAndJoinRemoteRoom(roomInput, roleInput, false);
     const qj = el.querySelector("#t3-qr-join");
     if (qj) qj.onclick = openQrJoinModal;
+    const cq = el.querySelector("#t3-show-create-qr");
+    if (cq) cq.onclick = openCreateQrModal;
     const sq = el.querySelector("#t3-show-qr");
     if (sq) sq.onclick = openQrShowModal;
 
@@ -676,6 +719,7 @@ CKB.Task3 = (function () {
       const p = CKB.QR.parseJoinText(hash);
       if (p) return applyJoinParsed(p);
     },
+    handleHashCreate,
     leave() { stopCamera(); }
   };
 })();

@@ -245,6 +245,14 @@ CKB.QR = (function () {
     return `ckb://join?host=${encodeURIComponent(host)}&port=${port}&room=${r}&role=${role === "spectator" ? "spectator" : "player"}`;
   }
 
+  function isLoopbackHost(host) {
+    const normalizedHost = String(host || "").trim().toLowerCase();
+    return normalizedHost === "localhost" ||
+      normalizedHost.endsWith(".localhost") ||
+      normalizedHost === "::1" || normalizedHost === "[::1]" ||
+      /^127(?:[.][0-9]{1,3}){3}$/.test(normalizedHost);
+  }
+
   function buildWebJoinUrl(room, role, host, port) {
     const base = location.href.split("#")[0];
     const params = new URLSearchParams({
@@ -253,16 +261,39 @@ CKB.QR = (function () {
     });
     const brokerHost = String(host || "").trim();
     const brokerPort = Number(port);
-    const normalizedHost = brokerHost.toLowerCase();
-    const isLoopback = normalizedHost === "localhost" ||
-      normalizedHost.endsWith(".localhost") ||
-      normalizedHost === "::1" || normalizedHost === "[::1]" ||
-      /^127(?:[.][0-9]{1,3}){3}$/.test(normalizedHost);
-    if (brokerHost && !isLoopback && brokerPort >= 1 && brokerPort <= 65535) {
+    if (brokerHost && !isLoopbackHost(brokerHost) && brokerPort >= 1 && brokerPort <= 65535) {
       params.set("host", brokerHost);
       params.set("port", String(brokerPort));
     }
     return `${base}#join?${params.toString()}`;
+  }
+
+  function buildWebCreateUrl(host, port) {
+    const base = location.href.split("#")[0];
+    const brokerHost = String(host || "").trim();
+    const brokerPort = Number(port);
+    if (!brokerHost || isLoopbackHost(brokerHost) || !(brokerPort >= 1 && brokerPort <= 65535)) {
+      return `${base}#create`;
+    }
+    const params = new URLSearchParams({
+      host: brokerHost,
+      port: String(brokerPort)
+    });
+    return `${base}#create?${params.toString()}`;
+  }
+
+  function parseCreateText(raw) {
+    const t = String(raw || "").trim();
+    if (!t || !t.includes("#create")) return null;
+    const q = t.includes("?") ? t.slice(t.indexOf("?") + 1) : "";
+    const p = new URLSearchParams(q);
+    const host = (p.get("host") || "").trim();
+    const rawPort = p.get("port") || "";
+    const port = /^\d+$/.test(rawPort) ? Number(rawPort) : 0;
+    const hasBroker = Boolean(host && port >= 1 && port <= 65535);
+    if ((host || rawPort) && !hasBroker) return null;
+    if (/[\s/?#@]/.test(host)) return null;
+    return { host, port, hasBroker };
   }
 
   function parseJoinText(raw) {
@@ -289,5 +320,5 @@ CKB.QR = (function () {
     return null;
   }
 
-  return { encode, renderCanvas, buildJoinUri, buildWebJoinUrl, parseJoinText };
+  return { encode, renderCanvas, buildJoinUri, buildWebJoinUrl, buildWebCreateUrl, parseCreateText, parseJoinText };
 })();

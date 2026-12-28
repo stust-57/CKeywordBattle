@@ -152,11 +152,23 @@ window.CKB = window.CKB || {};
     }
   });
 
-  // 支援掃描 QR 碼直接透過 #join?room=...&role=... 進入房間
-  if (location.hash && location.hash.includes("join?")) {
-    gotoPage("task3");
-    CKB.Task3.handleHashJoin(location.hash);
-  } else {
+  // 支援掃描 QR 碼或切換網址 hash 直接透過 #join?room=... 或 #create?host=... 進入房間
+  function handleLocationHash() {
+    if (location.hash && location.hash.includes("join?")) {
+      gotoPage("task3");
+      CKB.Task3.handleHashJoin(location.hash);
+      return true;
+    }
+    if (location.hash && location.hash.includes("create")) {
+      gotoPage("task3");
+      CKB.Task3.handleHashCreate(location.hash);
+      return true;
+    }
+    return false;
+  }
+
+  window.addEventListener("hashchange", handleLocationHash);
+  if (!handleLocationHash()) {
     gotoPage("dashboard");
   }
 })();
