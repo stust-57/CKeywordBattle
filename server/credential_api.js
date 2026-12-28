@@ -26,6 +26,7 @@ function createCredentialApiServer({
   credentialManager,
   rooms,
   createRoom,
+  startRoom,
   webOrigin = "",
   maxBodyBytes = 2048,
   rateLimit = 30,
@@ -69,7 +70,8 @@ function createCredentialApiServer({
 
   async function issueForRoom(roomId, role) {
     const playerId = `p_${randomCode(12)}`;
-    const credentials = await credentialManager.issueCredentials({ roomId, playerId, role });
+    const mqttRole = role === "host" ? "spectator" : role;
+    const credentials = await credentialManager.issueCredentials({ roomId, playerId, role: mqttRole });
     return {
       roomId,
       playerId,
@@ -111,14 +113,43 @@ function createCredentialApiServer({
           if (!rooms.has(candidate)) { roomId = candidate; break; }
         }
         if (!roomId) return json(res, 503, { error: "Unable to allocate room" });
+        const requestedRole = body.role === "host" ? "host" : "player";
         createRoom(roomId);
         try {
-          const issued = await issueForRoom(roomId, "player");
+          const issued = await issueForRoom(roomId, requestedRole);
+          if (requestedRole === "host") {
+            const room = rooms.get(roomId);
+            const hostToken = randomCode(24);
+            if (room) {
+              room.hostId = issued.playerId;
+              room.presenterMode = true;
+              room.hostToken = hostToken;
+            }
+            return json(res, 201, { ...issued, hostToken });
+          }
           return json(res, 201, issued);
         } catch (err) {
           rooms.delete(roomId);
           throw err;
         }
+      }
+
+      const startMatch = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/start$/);
+      if (startMatch) {
+        const roomId = startMatch[1];
+        const room = rooms.get(roomId);
+        if (!room) return json(res, 404, { error: "Room not found" });
+        const token = typeof body.hostToken === "string" ? body.hostToken : "";
+        if (!room.hostToken || token.length !== room.hostToken.length ||
+            !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(room.hostToken))) {
+          return json(res, 403, { error: "Invalid host token" });
+        }
+        if (typeof startRoom !== "function") return json(res, 501, { error: "Host start not supported" });
+        const result = startRoom(roomId);
+        if (!result || !result.ok) {
+          return json(res, result?.status || 400, { error: result?.error || "Unable to start room" });
+        }
+        return json(res, 200, { ok: true, roomId });
       }
 
       const match = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/join$/);

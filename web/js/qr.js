@@ -222,6 +222,7 @@ CKB.QR = (function () {
   }
 
   function renderCanvas(canvas, text, boxPx) {
+    if (!canvas || typeof canvas.getContext !== "function") return false;
     const qr = encode(text);
     if (!qr) return false;
     const quiet = 4;

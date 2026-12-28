@@ -141,6 +141,7 @@ async function finishRoom(client, r) {
 function beginNextRound(client, r) {
   r.roundId++;
   r.currentQ = CKB.makeChoiceQuestion();
+  r.correctWord = KEYWORDS[r.currentQ.keywordId].word;
   for (const p of r.players.values()) p.answered = false;
   r.phase = 2; // PLAYING
   r.timerMs = r.timeLimitMs;
@@ -148,20 +149,32 @@ function beginNextRound(client, r) {
   broadcastQuestion(client, r);
 }
 
+function beginGame(client, r) {
+  for (const p of r.players.values()) {
+    p.score = 0; p.correct = 0; p.streak = 0; p.answered = false;
+  }
+  r.seenAnswers.clear();
+  r.roundId = 0;
+  r.phase = 1; // COUNTDOWN
+  r.timerMs = COUNTDOWN_MS;
+  broadcastState(client, r);
+  broadcastScoreboard(client, r);
+}
+
 function maybeStartGame(client, r) {
-  if (r.phase !== 0) return;
+  if (r.phase !== 0 || r.presenterMode) return;
   const players = Array.from(r.players.values()).filter((p) => p.role === 0 && p.online);
   if (players.length >= 2 && players.every((p) => p.ready)) {
-    for (const p of r.players.values()) {
-      p.score = 0; p.correct = 0; p.streak = 0; p.answered = false;
-    }
-    r.seenAnswers.clear();
-    r.roundId = 0;
-    r.phase = 1; // COUNTDOWN
-    r.timerMs = COUNTDOWN_MS;
-    broadcastState(client, r);
-    broadcastScoreboard(client, r);
+    beginGame(client, r);
   }
+}
+
+function startPresenterRoom(client, r) {
+  if (!r || r.phase !== 0) return { ok: false, status: 409, error: "房間不在等待大廳階段" };
+  const players = Array.from(r.players.values()).filter((p) => p.role === 0 && p.online);
+  if (players.length < 1) return { ok: false, status: 400, error: "至少需要 1 名玩家加入才能開始比賽" };
+  beginGame(client, r);
+  return { ok: true };
 }
 
 const client = mqtt.connect(MQTT_URL, {
@@ -183,6 +196,7 @@ function startCredentialApiWhenReady() {
     credentialManager,
     rooms,
     createRoom: roomId => getOrCreateRoom(roomId, ""),
+    startRoom: roomId => startPresenterRoom(client, rooms.get(roomId)),
     webOrigin: process.env.WEB_ORIGIN || "",
     rateLimit: Number(process.env.API_RATE_LIMIT) || 30
   });
@@ -303,8 +317,8 @@ client.on("message", (topic, buf) => {
   if (activePlayers.length > 0 && activePlayers.every((x) => x.answered)) {
     r.phase = 3; // ROUND_END
     r.timerMs = ROUND_END_MS;
-    broadcastState(client, r);
   }
+  broadcastState(client, r);
 });
 
 setInterval(() => {
