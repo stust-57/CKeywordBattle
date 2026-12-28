@@ -160,3 +160,58 @@ test("oversized payloads are rejected without touching the Broker", async () => 
   );
   assert.equal(world.events.length, 0, "no publish must reach the Broker");
 });
+
+// ---- W2.5: reconcile stale retained data left by a previous service run ----
+
+test("cleanupStaleRetainedData clears retained data and revokes credentials for every stale room", async () => {
+  const ops = [];
+  const results = await roomCleanup.cleanupStaleRetainedData({
+    ids: ["AAA", "BBB", "CCC"],
+    clearRetainedData: async (id) => ops.push(["clear", id]),
+    revokeRoomCredentials: async (id) => ops.push(["revoke", id])
+  });
+  // Per room: clear happens before that room's revoke; rooms are sequential.
+  assert.deepEqual(ops, [
+    ["clear", "AAA"], ["revoke", "AAA"],
+    ["clear", "BBB"], ["revoke", "BBB"],
+    ["clear", "CCC"], ["revoke", "CCC"]
+  ]);
+  assert.deepEqual(results.map((r) => [r.roomId, r.ok]), [
+    ["AAA", true], ["BBB", true], ["CCC", true]
+  ]);
+});
+
+test("cleanupStaleRetainedData isolates a failing room so the rest still get reconciled", async () => {
+  const results = await roomCleanup.cleanupStaleRetainedData({
+    ids: ["AAA", "BAD", "CCC"],
+    clearRetainedData: async (id) => { if (id === "BAD") throw new Error("broker timeout"); },
+    revokeRoomCredentials: async () => {}
+  });
+  assert.deepEqual(results, [
+    { roomId: "AAA", ok: true },
+    { roomId: "BAD", ok: false, error: "broker timeout" },
+    { roomId: "CCC", ok: true }
+  ], "a failing room must not stop the others");
+});
+
+test("cleanupStaleRetainedData does nothing and reports no rooms when the set is empty", async () => {
+  let touched = false;
+  const results = await roomCleanup.cleanupStaleRetainedData({
+    ids: [],
+    clearRetainedData: async () => { touched = true; },
+    revokeRoomCredentials: async () => { touched = true; }
+  });
+  assert.deepEqual(results, []);
+  assert.equal(touched, false, "no reconcile operation should run for an empty set");
+});
+
+test("cleanupStaleRetainedData requires its callbacks", async () => {
+  await assert.rejects(
+    roomCleanup.cleanupStaleRetainedData({ ids: ["A"], clearRetainedData: async () => {} }),
+    /revokeRoomCredentials is required/
+  );
+  await assert.rejects(
+    roomCleanup.cleanupStaleRetainedData({ ids: ["A"], revokeRoomCredentials: async () => {} }),
+    /clearRetainedData is required/
+  );
+});

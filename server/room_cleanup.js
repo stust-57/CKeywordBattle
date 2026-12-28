@@ -103,10 +103,44 @@ async function finishRoom({
   }
 }
 
+/**
+ * Clear the retained `state`/`scoreboard` left behind by rooms that existed in
+ * the previous service incarnation (W2.5). For every stale room id it
+ * tombstones the retained topics and revokes the room's temporary
+ * credentials, one room at a time, so a failure on one room does not stop the
+ * rest. Returns a per-room result so the caller can log/report.
+ *
+ * @param {Object} p
+ * @param {Iterable<string>} p.ids stale room ids to reconcile.
+ * @param {(id:string)=>Promise<void>} p.clearRetainedData tombstone retained topics for a room.
+ * @param {(id:string)=>Promise<void>} p.revokeRoomCredentials revoke a room's credentials.
+ * @param {(msg:string)=>void} [p.log]
+ * @param {(msg:string)=>void} [p.logError]
+ * @returns {Promise<Array<{roomId:string, ok:boolean, error?:string}>>}
+ */
+async function cleanupStaleRetainedData({ ids, clearRetainedData, revokeRoomCredentials, log = () => {}, logError = () => {} }) {
+  if (typeof clearRetainedData !== "function") throw new TypeError("clearRetainedData is required");
+  if (typeof revokeRoomCredentials !== "function") throw new TypeError("revokeRoomCredentials is required");
+  const results = [];
+  for (const id of ids || []) {
+    try {
+      await clearRetainedData(id);
+      await revokeRoomCredentials(id);
+      results.push({ roomId: id, ok: true });
+      log(`[ckb-service] Startup: cleared retained data and credentials for stale room ${id}`);
+    } catch (err) {
+      results.push({ roomId: id, ok: false, error: err.message });
+      logError(`[ckb-service] Startup: failed to reconcile stale room ${id}: ${err.message}`);
+    }
+  }
+  return results;
+}
+
 module.exports = {
   buildStatePayload,
   buildScoreboardPayload,
   publishAsync,
   clearRetainedRoomData,
-  finishRoom
+  finishRoom,
+  cleanupStaleRetainedData
 };

@@ -71,6 +71,7 @@ node game_service.js
 | `WEB_ORIGIN` | 前端（瀏覽器）使用 API 時必填 | 空 | 允許呼叫 Credential API 的網頁來源（CORS）。未設定時，任何帶 `Origin` 標頭的瀏覽器請求都會收到 403；無 Origin 的伺服器端呼叫（curl）仍可通行。 |
 | `API_HOST` / `API_PORT` | 否 | `127.0.0.1` / `3000` | Credential API 監聽位址。公開部署需 `API_HOST=0.0.0.0` 並由反向代理／防火牆保護。 |
 | `API_RATE_LIMIT` | 否 | `30` | 每 IP 每分鐘最多請求數。 |
+| `CKB_STATE_FILE` | 否 | `/var/lib/ckb-service/rooms.json` | W2.5：service 持久化「目前擁有 retained 資料的 room id」清單。service 啟動時讀出上一個世代的房間、逐一 tombstone 其 retained `state`/`scoreboard` 並撤銷憑證，再重置為空；房間建立／清理時即時更新。需可寫目錄（`mkdir -p` 由 service 自動建立）。 |
 
 > **啟動順序**：Credential API 在「Broker 已連線」且「Dynamic Security 已就緒」之後才會監聽；
 > 這兩個前置條件之一未滿足前，API 不會啟動。Dynamic Security 初始化失敗會使整個服務端退出。
@@ -96,6 +97,7 @@ node game_service.js
 
 - 憑證由後端依玩家角色動態建立 Dynamic Security role 與 MQTT client（`dynamic_security.js`），到期自動撤銷。
 - 比賽結束（FINISHED）：最終 state 與 scoreboard 先以 **live（non-retained）QoS 1** 送達已訂閱玩家、等待 Broker ACK 後，才清除 retained state／scoreboard（tombstone）、撤銷該房間全部憑證並刪除房間資料（**保留時間 0 分鐘**，實作於 `room_cleanup.js`，測試於 `tests/room_cleanup.test.js`）。
+- **service 重啟清掃（W2.5）**：`retained_state.js` 以 `CKB_STATE_FILE` 持久化目前擁有 retained 資料的 room id；service 啟動時讀出上一世代的房間並逐一 tombstone 其 retained `state`/`scoreboard`（`room_cleanup.cleanupStaleRetainedData`），避免 `persistence true` 落碟的舊 retained 資料被下次同 room 的 joiner 重放。
 - QR Code 不包含 MQTT 密碼；前端（`web/js/task3.js`）建立／加入遠端房間時先向 Credential API 取得臨時憑證，再以該憑證連線 Broker。
 
 ## 5. 部署網頁版至 GitHub Pages / Cloudflare Pages
@@ -112,7 +114,7 @@ node game_service.js
 3. **`acl.conf` 的靜態 answer 寫入規則已收緊（W2.3 完成）**：原來的 `pattern write ... players/%u/answer` 是靜態寬鬆規則——啟用 Dynamic Security Plugin 後靜態 ACL 與動態 ACL 會併合（union），會把 answer 發布權給任何使用者（包含動態簽發的觀戰者帳號）。該規則已從 `server/acl.conf` 移除（回歸測試：`tests/acl_conf.test.js`），answer 發布權改由 Dynamic Security 依角色簽發（player 可、spectator 不可）。**已於真實 Broker + Plugin 環境驗收（2026-12-24）：觀戰者帳號無法發布 answer（broker `Denied PUBLISH`，PUBACK rc135）。**
 4. 玩家無法跨房間發布、無法冒用他人 playerId（憑證綁定 clientid `ckb_{playerId}`）。**已於真實 Broker 驗收（2026-12-24）：跨 player 發布 answer 被拒（rc135）。**
 5. 過期憑證重連被 Broker 拒絕；前端重連不無限重播過期憑證（W2.4）。**已驗收：** Broker 端——憑證被 `deleteClient` 撤銷（等同 TTL 過期）後，舊憑證重連被 CONNACK 拒絕（Not authorized）；前端端——`web/js/mqtt_ws.js` 在 `expiresAt` 過期後停止自動重連（改為 `expired` 狀態請重新加入，回歸測試 `tests/web_mqtt_ws.test.js`）。
-6. Game Service 重啟後，不會留下舊房間的 retained 資料（W2.5；目前 `mosquitto.conf` 的 `persistence true` 會讓 retained 資料落碟，需補啟動時清掃）。
+6. Game Service 重啟後，不會留下舊房間的 retained 資料（W2.5）。**已實作並驗收：** service 以 `CKB_STATE_FILE`（預設 `/var/lib/ckb-service/rooms.json`）持久化「目前擁有 retained 資料的 room id」清單（`retained_state.js`）；房間建立時 `track`、`finishRoom` 成功後 `untrack`。啟動時（首次 Broker 連線＋Dynamic Security 就緒）讀出上一世代的房間，逐一 tombstone 其 retained `state`/`scoreboard` 並撤銷憑證（`room_cleanup.cleanupStaleRetainedData`），再重置清單為空。因 `persistence true` 會把 retained 資料落碟，重啟後仍能正確清掃。實測：建立房間→落 retained state→重啟 service→retained state 被清（probe 讀到空）。**限制：** 重啟後 service 端已無該房間的 in-memory 憑證記錄，故啟動時撤銷僅為 best-effort；retained 資料的 tombstone 才是 W2.5 的核心保證。
 7. 公開 Broker 網域、WSS 連接埠、TLS 憑證與 Game Service 部署位置（W2.7）。
 
 > **真實 Broker 部署陷阱（Mock 測試抓不到，2026-12-24 本地驗收發現）**

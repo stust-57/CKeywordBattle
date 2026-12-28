@@ -11,11 +11,16 @@
 "use strict";
 
 const mqtt = require("mqtt");
+const fs = require("fs");
+const path = require("path");
 const { createDynamicSecurityManager } = require("./dynamic_security");
 const { createCredentialApiServer } = require("./credential_api");
+const { createRetainedRegistry } = require("./retained_state");
 const {
   buildStatePayload,
   buildScoreboardPayload,
+  clearRetainedRoomData,
+  cleanupStaleRetainedData,
   finishRoom: runRoomCleanup
 } = require("./room_cleanup");
 global.window = { CKB: {} };
@@ -48,6 +53,18 @@ const credentialManager = createDynamicSecurityManager({
   mqtt, url: DYNSEC_URL, username: DYNSEC_USER, password: DYNSEC_PASS
 });
 
+// W2.5: retained `state`/`scoreboard` outlive this process (mosquitto
+// `persistence true` writes them to disk), so we persist which room ids own
+// retained data. A restarted process loads that set, tombstones each room and
+// revokes its credentials, then starts clean. Path via CKB_STATE_FILE.
+const STATE_FILE = process.env.CKB_STATE_FILE || "/var/lib/ckb-service/rooms.json";
+const stateRegistry = createRetainedRegistry({
+  read: () => { try { return fs.readFileSync(STATE_FILE, "utf8"); } catch { return null; } },
+  write: (s) => { fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true }); fs.writeFileSync(STATE_FILE, s, "utf8"); },
+  log: (m) => console.log(m),
+  logError: (m) => console.error(m)
+});
+
 function validRoomId(s) { return typeof s === "string" && /^[A-Z0-9]{4,12}$/.test(s); }
 function validPlayerId(s) { return typeof s === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(s); }
 function validNick(s) {
@@ -69,6 +86,7 @@ function getOrCreateRoom(roomId, creatorId) {
       players: new Map(),
       seenAnswers: new Set()
     });
+    stateRegistry.track(roomId); // W2.5: from now on this room owns retained data
   }
   return rooms.get(roomId);
 }
@@ -103,8 +121,8 @@ function broadcastScoreboard(client, r, retain = true, callback) {
   publishJson(client, `ckb/v1/rooms/${r.roomId}/scoreboard`, buildScoreboardPayload(r, PROTO_VERSION), retain, callback);
 }
 
-function finishRoom(client, r) {
-  return runRoomCleanup({
+async function finishRoom(client, r) {
+  await runRoomCleanup({
     client,
     room: r,
     rooms,
@@ -114,6 +132,10 @@ function finishRoom(client, r) {
     log: (msg) => console.log(msg),
     logError: (msg) => console.error(msg)
   });
+  // W2.5: only untrack when the room was actually dropped (i.e. cleanup
+  // succeeded). If it failed the room stays in `rooms` and stays tracked so a
+  // later finishRoom or the next startup can still reconcile its retained data.
+  if (!rooms.has(r.roomId)) stateRegistry.untrack(r.roomId);
 }
 
 function beginNextRound(client, r) {
@@ -152,6 +174,7 @@ const client = mqtt.connect(MQTT_URL, {
 let brokerConnected = false;
 let dynsecReady = false;
 let apiStarted = false;
+let didStartupCleanup = false;
 
 function startCredentialApiWhenReady() {
   if (!brokerConnected || !dynsecReady || apiStarted) return;
@@ -168,19 +191,45 @@ function startCredentialApiWhenReady() {
   api.listen(port, host, () => console.log(`[ckb-api] Credential API listening on ${host}:${port}`));
 }
 
+// W2.5: on the first broker connection of this process, reconcile the retained
+// data the previous incarnation left behind: tombstone each stale room's
+// retained topics and revoke its credentials, then reset the registry. Runs
+// exactly once; later reconnects are no-ops.
+async function runStartupCleanup() {
+  if (didStartupCleanup || !brokerConnected || !dynsecReady) return;
+  didStartupCleanup = true;
+  const staleIds = stateRegistry.load();
+  if (staleIds.length > 0) {
+    await cleanupStaleRetainedData({
+      ids: staleIds,
+      clearRetainedData: (id) => clearRetainedRoomData(client, id, { maxPayload: MAX_PAYLOAD }),
+      revokeRoomCredentials: (id) => credentialManager.revokeRoomCredentials(id),
+      log: (m) => console.log(m),
+      logError: (m) => console.error(m)
+    });
+  }
+  stateRegistry.reset();
+}
+
+async function onReady() {
+  if (!brokerConnected || !dynsecReady) return;
+  await runStartupCleanup();
+  startCredentialApiWhenReady();
+}
+
 client.on("connect", () => {
   brokerConnected = true;
   console.log(`[ckb-service] Connected to ${MQTT_URL}`);
   client.subscribe("ckb/v1/rooms/+/players/+/presence", { qos: 1 });
   client.subscribe("ckb/v1/rooms/+/players/+/answer", { qos: 1 });
-  startCredentialApiWhenReady();
+  onReady();
 });
 
 client.on("error", (err) => console.error("[ckb-service] MQTT error:", err.message));
 
 credentialManager.ready.then(() => {
   dynsecReady = true;
-  startCredentialApiWhenReady();
+  onReady();
 }).catch(err => {
   console.error("[ckb-api] Dynamic Security initialization failed:", err.message);
   process.exit(1);
