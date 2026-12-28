@@ -15,6 +15,7 @@ CKB.Task3 = (function () {
   let useTls = location.protocol === "https:";
   let mqttUser = "";
   let mqttPass = "";
+  let mqttExpiresAt = null;
   let apiBase = String(cfg.apiBase || "").trim();
   let mqttState = "offline";
   let mqttDetail = "";
@@ -94,6 +95,7 @@ CKB.Task3 = (function () {
     myId = data.playerId;
     mqttUser = data.mqtt.username;
     mqttPass = data.mqtt.password;
+    mqttExpiresAt = Number.isFinite(data.expiresAt) ? data.expiresAt : null;
     roomInput = data.roomId;
     roleInput = data.role;
     return data;
@@ -141,7 +143,8 @@ CKB.Task3 = (function () {
       url,
       clientId: `ckb_${myId}`,
       username: mqttUser.trim(),
-      password: mqttPass
+      password: mqttPass,
+      expiresAt: mqttExpiresAt
     });
   }
 
@@ -435,7 +438,9 @@ CKB.Task3 = (function () {
           ? `<span class="tag ok">Broker 已連線</span>`
           : mqttState === "connecting" || mqttState === "reconnecting"
             ? `<span class="tag warn">${mqttState === "connecting" ? "連線中…" : "重連中…"}</span>`
-            : mqttState === "error"
+            : mqttState === "expired"
+              ? `<span class="tag bad">憑證已過期</span>`
+              : mqttState === "error"
               ? `<span class="tag bad">連線錯誤</span>`
               : `<span class="tag">離線</span>`;
     if (sub === "home") {

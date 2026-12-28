@@ -29,10 +29,12 @@ jobs:
           node --check server/room_cleanup.js
           node --check web/js/task3.js
           node --check web/js/qr.js
+          node --check web/js/mqtt_ws.js
           node --check tests/task3_qr_join.test.js
           node --check tests/dynamic_security.test.js
           node --check tests/credential_api.test.js
           node --check tests/room_cleanup.test.js
           node --check tests/acl_conf.test.js
-      - name: Run Task 3 QR join, Dynamic Security, credential API, room cleanup, and ACL tests
-        run: node --test tests/task3_qr_join.test.js tests/dynamic_security.test.js tests/credential_api.test.js tests/room_cleanup.test.js tests/acl_conf.test.js
+          node --check tests/web_mqtt_ws.test.js
+      - name: Run Task 3 QR join, Dynamic Security, credential API, room cleanup, ACL, and MQTT reconnection tests
+        run: node --test tests/task3_qr_join.test.js tests/dynamic_security.test.js tests/credential_api.test.js tests/room_cleanup.test.js tests/acl_conf.test.js tests/web_mqtt_ws.test.js

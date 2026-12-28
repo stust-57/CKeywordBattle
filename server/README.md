@@ -109,8 +109,14 @@ node game_service.js
 
 1. Mosquitto Dynamic Security Plugin 已安裝，控制主題 `$CONTROL/dynamic-security/v1` 可正常 `createRole`／`createClient`／`deleteClient`／`deleteRole`。
 2. Dynamic Security 管理帳號僅存在後端環境變數，且只能存取 `$CONTROL/#`。
-3. **`acl.conf` 的靜態 answer 寫入規則已收緊（W2.3 完成）**：原來的 `pattern write ... players/%u/answer` 是靜態寬鬆規則——啟用 Dynamic Security Plugin 後靜態 ACL 與動態 ACL 會併合（union），會把 answer 發布權給任何使用者（包含動態簽發的觀戰者帳號）。該規則已從 `server/acl.conf` 移除（回歸測試：`tests/acl_conf.test.js`），answer 發布權改由 Dynamic Security 依角色簽發（player 可、spectator 不可）。剩餘驗收：在真實 Broker + Plugin 環境驗證觀戰者帳號確實無法發布 answer。
-4. 玩家無法跨房間發布、無法冒用他人 playerId（憑證綁定 clientid `ckb_{playerId}`）。
-5. 過期憑證重連被 Broker 拒絕；前端重連不無限重播過期憑證（W2.4）。
+3. **`acl.conf` 的靜態 answer 寫入規則已收緊（W2.3 完成）**：原來的 `pattern write ... players/%u/answer` 是靜態寬鬆規則——啟用 Dynamic Security Plugin 後靜態 ACL 與動態 ACL 會併合（union），會把 answer 發布權給任何使用者（包含動態簽發的觀戰者帳號）。該規則已從 `server/acl.conf` 移除（回歸測試：`tests/acl_conf.test.js`），answer 發布權改由 Dynamic Security 依角色簽發（player 可、spectator 不可）。**已於真實 Broker + Plugin 環境驗收（2026-12-24）：觀戰者帳號無法發布 answer（broker `Denied PUBLISH`，PUBACK rc135）。**
+4. 玩家無法跨房間發布、無法冒用他人 playerId（憑證綁定 clientid `ckb_{playerId}`）。**已於真實 Broker 驗收（2026-12-24）：跨 player 發布 answer 被拒（rc135）。**
+5. 過期憑證重連被 Broker 拒絕；前端重連不無限重播過期憑證（W2.4）。**已驗收：** Broker 端——憑證被 `deleteClient` 撤銷（等同 TTL 過期）後，舊憑證重連被 CONNACK 拒絕（Not authorized）；前端端——`web/js/mqtt_ws.js` 在 `expiresAt` 過期後停止自動重連（改為 `expired` 狀態請重新加入，回歸測試 `tests/web_mqtt_ws.test.js`）。
 6. Game Service 重啟後，不會留下舊房間的 retained 資料（W2.5；目前 `mosquitto.conf` 的 `persistence true` 會讓 retained 資料落碟，需補啟動時清掃）。
 7. 公開 Broker 網域、WSS 連接埠、TLS 憑證與 Game Service 部署位置（W2.7）。
+
+> **真實 Broker 部署陷阱（Mock 測試抓不到，2026-12-24 本地驗收發現）**
+> - `per_listener_settings true` 時，`plugin` 指令必須寫在「每個」listener block 內；寫在全域會讓 `$CONTROL` 分發找不到 callback、控制通道靜默無回應。
+> - `$CONTROL` 存取需由「靜態 ACL」先給管理帳號（plugin 自身 ACL 永不 fall-through 到 `$CONTROL`，且不能自己簽發第一份管理憑證）。`server/acl.conf` 目前**沒有** `ckb_dynsec_admin` 的 `$CONTROL` 條目，公開部署（W2.7）前需補上或明令部署者自加。
+> - dynsec data store `dynsec.json` 須預建（0-byte 即可），缺檔 plugin 不啟動。
+> - Windows 上 dynsec 落盤用 `rename(tmp,target)` 對已存在目標回 EEXIST → `dynsec.json` 事實上不更新；記憶體態照樣運作，重啟後所有動態憑證消失（對暫時憑證屬正確行為）。
