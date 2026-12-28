@@ -3,12 +3,15 @@ window.CKB = window.CKB || {};
 
 CKB.QR = (function () {
   const VERSIONS = [
-    { version: 1, size: 21, dataCW: 19, eccPerBlock: 7, blocks: 1, align: 0 },
-    { version: 2, size: 25, dataCW: 34, eccPerBlock: 10, blocks: 1, align: 18 },
-    { version: 3, size: 29, dataCW: 55, eccPerBlock: 15, blocks: 1, align: 22 },
-    { version: 4, size: 33, dataCW: 80, eccPerBlock: 20, blocks: 1, align: 26 },
-    { version: 5, size: 37, dataCW: 108, eccPerBlock: 26, blocks: 1, align: 30 },
-    { version: 6, size: 41, dataCW: 136, eccPerBlock: 18, blocks: 2, align: 34 }
+    { version: 1, size: 21, dataCW: 19, eccPerBlock: 7, blocks: 1, align: [] },
+    { version: 2, size: 25, dataCW: 34, eccPerBlock: 10, blocks: 1, align: [6, 18] },
+    { version: 3, size: 29, dataCW: 55, eccPerBlock: 15, blocks: 1, align: [6, 22] },
+    { version: 4, size: 33, dataCW: 80, eccPerBlock: 20, blocks: 1, align: [6, 26] },
+    { version: 5, size: 37, dataCW: 108, eccPerBlock: 26, blocks: 1, align: [6, 30] },
+    { version: 6, size: 41, dataCW: 136, eccPerBlock: 18, blocks: 2, align: [6, 34] },
+    { version: 7, size: 45, dataCW: 156, eccPerBlock: 20, blocks: 2, align: [6, 22, 38] },
+    { version: 8, size: 49, dataCW: 194, eccPerBlock: 24, blocks: 2, align: [6, 24, 42] },
+    { version: 9, size: 53, dataCW: 232, eccPerBlock: 30, blocks: 2, align: [6, 26, 46] }
   ];
 
   function gfMul(x, y) {
@@ -103,12 +106,27 @@ CKB.QR = (function () {
     drawFinder(3, 3);
     drawFinder(sz - 4, 3);
     drawFinder(3, sz - 4);
-    if (vs.align) {
-      for (let dy = -2; dy <= 2; dy++)
-        for (let dx = -2; dx <= 2; dx++) {
-          const d = Math.max(Math.abs(dx), Math.abs(dy));
-          set(base, vs.align + dx, vs.align + dy, d !== 1, true);
-        }
+    for (const ay of vs.align) {
+      for (const ax of vs.align) {
+        if ((ax <= 8 && ay <= 8) || (ax <= 8 && ay >= sz - 8) || (ax >= sz - 8 && ay <= 8)) continue;
+        for (let dy = -2; dy <= 2; dy++)
+          for (let dx = -2; dx <= 2; dx++) {
+            const d = Math.max(Math.abs(dx), Math.abs(dy));
+            set(base, ax + dx, ay + dy, d !== 1, true);
+          }
+      }
+    }
+    if (vs.version >= 7) {
+      let rem = vs.version;
+      for (let i = 0; i < 12; i++) rem = (rem << 1) ^ (((rem >> 11) & 1) * 0x1f25);
+      const vbits = (vs.version << 12) | rem;
+      for (let i = 0; i < 18; i++) {
+        const bit = ((vbits >> i) & 1) !== 0;
+        const a = sz - 11 + (i % 3);
+        const b = Math.floor(i / 3);
+        set(base, a, b, bit, true);
+        set(base, b, a, bit, true);
+      }
     }
     set(base, 8, sz - 8, true, true);
     for (let i = 0; i <= 5; i++) { set(base, 8, i, false, true); set(base, i, 8, false, true); }
@@ -227,9 +245,24 @@ CKB.QR = (function () {
     return `ckb://join?host=${encodeURIComponent(host)}&port=${port}&room=${r}&role=${role === "spectator" ? "spectator" : "player"}`;
   }
 
-  function buildWebJoinUrl(room, role) {
+  function buildWebJoinUrl(room, role, host, port) {
     const base = location.href.split("#")[0];
-    return `${base}#join?room=${encodeURIComponent(room)}&role=${role === "spectator" ? "spectator" : "player"}`;
+    const params = new URLSearchParams({
+      room: String(room || "").trim().toUpperCase(),
+      role: role === "spectator" ? "spectator" : "player"
+    });
+    const brokerHost = String(host || "").trim();
+    const brokerPort = Number(port);
+    const normalizedHost = brokerHost.toLowerCase();
+    const isLoopback = normalizedHost === "localhost" ||
+      normalizedHost.endsWith(".localhost") ||
+      normalizedHost === "::1" || normalizedHost === "[::1]" ||
+      /^127(?:[.][0-9]{1,3}){3}$/.test(normalizedHost);
+    if (brokerHost && !isLoopback && brokerPort >= 1 && brokerPort <= 65535) {
+      params.set("host", brokerHost);
+      params.set("port", String(brokerPort));
+    }
+    return `${base}#join?${params.toString()}`;
   }
 
   function parseJoinText(raw) {
@@ -241,15 +274,14 @@ CKB.QR = (function () {
       const room = (p.get("room") || "").toUpperCase();
       if (!/^[A-Z0-9]{4,12}$/.test(room)) return null;
       const role = p.get("role") === "spectator" ? "spectator" : "player";
-      const host = p.get("host") || "";
-      const port = parseInt(p.get("port") || "", 10);
-      return {
-        room,
-        role,
-        host,
-        port: port >= 1 && port <= 65535 ? port : 0,
-        hasBroker: Boolean(host && port >= 1 && port <= 65535)
-      };
+      const host = (p.get("host") || "").trim();
+      const rawPort = p.get("port") || "";
+      const port = /^\d+$/.test(rawPort) ? Number(rawPort) : 0;
+      const hasBroker = Boolean(host && port >= 1 && port <= 65535);
+      // Reject partial or unsafe Broker metadata instead of silently downgrading it.
+      if ((host || rawPort) && !hasBroker) return null;
+      if (/[\s/?#@]/.test(host)) return null;
+      return { room, role, host, port, hasBroker };
     }
     const upper = t.toUpperCase();
     if (/^[A-Z0-9]{4,12}$/.test(upper))

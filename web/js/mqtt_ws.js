@@ -142,7 +142,11 @@ CKB.MqttWs = (function () {
               if (ws && ws.readyState === WebSocket.OPEN) ws.send(buildPingreq());
             }, 10000);
           } else {
-            emitState("error", `Broker 拒絕連線（代碼 ${pkt[off + 1]}）`);
+            if (lastOpts.expiresAt && Date.now() >= lastOpts.expiresAt) {
+              emitState("expired", "憑證已過期，請重新加入房間");
+            } else {
+              emitState("error", `Broker 拒絕連線（代碼 ${pkt[off + 1]}）`);
+            }
             manualClose = true;
             ws.close();
           }
@@ -203,6 +207,9 @@ CKB.MqttWs = (function () {
         clearTimers();
         if (manualClose) {
           emitState("offline", "已中斷連線");
+        } else if (lastOpts.expiresAt && Date.now() >= lastOpts.expiresAt) {
+          // W2.4: the credential expired — stop replaying it, ask the user to re-join.
+          emitState("expired", "憑證已過期，請重新加入房間");
         } else {
           emitState("reconnecting", `${backoffMs / 1000} 秒後重連…`);
           reconnectTimer = setTimeout(() => connect(), backoffMs);
