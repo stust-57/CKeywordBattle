@@ -7,6 +7,11 @@ workers_dev = true
 name = "GAME_ROOMS"
 class_name = "GameRoom"
 
+[vars]
+# Explicit production frontend origin (GitHub Pages). Non-secret; the code
+# defaults to the same value, this pins it so it cannot silently drift.
+ALLOWED_ORIGIN = "https://stust-57.github.io"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["GameRoom"]
