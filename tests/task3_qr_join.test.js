@@ -92,8 +92,10 @@ function createHarness() {
     clearTimeout,
     requestAnimationFrame() {},
     localStorage: {
-      getItem() { return null; },
-      setItem() {},
+      getItem(key) { return key === "ckb_v1_config" ? JSON.stringify(config) : null; },
+      setItem(key, value) {
+        if (key === "ckb_v1_config") Object.assign(config, JSON.parse(value));
+      },
       removeItem() {}
     },
     structuredClone
@@ -101,17 +103,7 @@ function createHarness() {
   context.window = context;
   vm.createContext(context);
 
-  const dataSource = fs.readFileSync(path.join(sourceRoot, "web/js/data.js"), "utf8");
-  vm.runInContext(dataSource, context, { filename: "web/js/data.js" });
-
-  // Task3 captures its initial config when the module loads. Restore the test
-  // Store immediately after data.js, before loading task3.js.
-  CKB.Store = {
-    getConfig: () => ({ ...config }),
-    saveConfig(value) { Object.assign(config, value); return true; }
-  };
-
-  for (const file of ["web/js/qr.js", "web/js/task3.js"]) {
+  for (const file of ["web/js/data.js", "web/js/qr.js", "web/js/task3.js"]) {
     const source = fs.readFileSync(path.join(sourceRoot, file), "utf8");
     vm.runInContext(source, context, { filename: file });
   }
