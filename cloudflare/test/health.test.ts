@@ -22,6 +22,15 @@ describe("Cloudflare Worker room management", () => {
     expect(response.status).toBe(403);
   });
 
+  it("validates six-digit room codes", async () => {
+    const response = await SELF.fetch("https://ckb.test/api/rooms/not-a-code/join", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Guest" })
+    });
+    expect(response.status).toBe(400);
+  });
+
   it("enforces the eight-member limit under concurrent joins", async () => {
     const roomId = "583921";
     const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(roomId));

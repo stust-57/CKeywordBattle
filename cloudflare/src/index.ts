@@ -47,6 +47,12 @@ function corsHeaders(origin: string | null, env: Env): HeadersInit {
   };
 }
 
+function withCors(response: Response, cors: HeadersInit): Response {
+  const headers = new Headers(response.headers);
+  new Headers(cors).forEach((value, key) => headers.set(key, value));
+  return new Response(response.body, { status: response.status, headers });
+}
+
 async function issueToken(
   env: Env,
   roomId: string,
@@ -113,6 +119,9 @@ async function joinRoom(env: Env, roomId: string, body: Record<string, unknown>)
   if (!validDisplayName(body.displayName)) {
     return json({ error: "displayName must be 1–16 characters" }, 400);
   }
+  if (body.role !== undefined && body.role !== "player" && body.role !== "spectator") {
+    return json({ error: "role must be player or spectator" }, 400);
+  }
   if (!hasTokenSecret(env)) return json({ error: "Room service is not configured" }, 503);
 
   const role = body.role === "spectator" ? "spectator" : "player";
@@ -167,22 +176,14 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/rooms") {
       const body = await readBody(request);
       if (!body) return json({ error: "Invalid JSON body" }, 400, cors);
-      const response = await createRoom(env, body);
-      return new Response(response.body, {
-        status: response.status,
-        headers: new Headers([...new Headers(response.headers), ...new Headers(cors)])
-      });
+      return withCors(await createRoom(env, body), cors);
     }
 
-    const joinMatch = url.pathname.match(/^\/api\/rooms\/(\d{6})\/join$/);
+    const joinMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/join$/);
     if (request.method === "POST" && joinMatch) {
       const body = await readBody(request);
       if (!body) return json({ error: "Invalid JSON body" }, 400, cors);
-      const response = await joinRoom(env, joinMatch[1], body);
-      return new Response(response.body, {
-        status: response.status,
-        headers: new Headers([...new Headers(response.headers), ...new Headers(cors)])
-      });
+      return withCors(await joinRoom(env, joinMatch[1], body), cors);
     }
 
     return json({ error: "Not found" }, 404, cors);
