@@ -12,8 +12,8 @@ test("Windows Mosquitto config enables Dynamic Security globally for all LAN lis
   assert.match(config, /^per_listener_settings false$/m);
   assert.match(config, /^plugin "C:\/Program Files\/mosquitto\/mosquitto_dynamic_security\.dll"$/m);
   assert.match(config, /^plugin_opt_config_file C:\/ProgramData\/mosquitto\/dynamic-security\.json$/m);
-  assert.match(config, /^listener 1883 0\.0\.0\.0$/m);
-  assert.match(config, /^listener 8083 0\.0\.0\.0$/m);
+  assert.match(config, /^listener @MQTT_PORT@ 0\.0\.0\.0$/m);
+  assert.match(config, /^listener @WS_PORT@ 0\.0\.0\.0$/m);
   assert.match(config, /^protocol websockets$/m);
   assert.match(config, /^allow_anonymous false$/m);
   assert.doesNotMatch(config, /^cafile\s|^certfile\s|^keyfile\s/m);
@@ -28,3 +28,15 @@ test("LAN environment template exposes API and browser broker on the host LAN in
   assert.doesNotMatch(env, /EMQX_API_|emqx-cloud/i);
 });
 
+
+const launcher = fs.readFileSync(path.join(__dirname, "..", "server", "start-lan.ps1"), "utf8");
+test("Windows LAN launcher checks elevation, physical LAN adapters, private firewall and service readiness", () => {
+  assert.match(launcher, /Test-Administrator/);
+  assert.match(launcher, /Get-NetAdapter -Physical/);
+  assert.match(launcher, /LanInterfaceAlias/);
+  assert.match(launcher, /Add-PrivateFirewallRules/);
+  assert.match(launcher, /-Profile Private/);
+  assert.match(launcher, /Wait-TcpPort/);
+  assert.match(launcher, /ZeroFreeBSTR/);
+  assert.doesNotMatch(launcher, /\$WebProcess-and-not|\$BrokerProcess-and-not/);
+});

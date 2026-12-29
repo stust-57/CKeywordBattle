@@ -44,3 +44,20 @@ jobs:
           node --check tests/retained_state.test.js
       - name: Run Windows LAN launcher and existing W2 regression tests
         run: node --test tests/lan_web_server.test.js tests/windows_mosquitto_config.test.js tests/task3_qr_join.test.js tests/dynamic_security.test.js tests/credential_api.test.js tests/room_cleanup.test.js tests/acl_conf.test.js tests/web_mqtt_ws.test.js tests/retained_state.test.js
+
+  windows-powershell-parse:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Parse Windows LAN launcher
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'server/start-lan.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
+          Write-Host 'PowerShell launcher syntax is valid.'
