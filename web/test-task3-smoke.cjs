@@ -72,6 +72,7 @@ const createUrl = ckb.QR.buildWebCreateUrl("https://api.example.test");
 assert.equal(ckb.QR.parseCreateText(createUrl).apiBase, "https://api.example.test");
 
 const source = fs.readFileSync(require("node:path").join(__dirname, "js/task3.js"), "utf8");
+assert.match(source, /buildWebJoinUrl\(remote\.roomId, "player", apiBase\)/, "host QR must carry the Worker API base");
 vm.runInNewContext(source, context, { filename: "task3.js" });
 
 const createButton = { onclick: null };
