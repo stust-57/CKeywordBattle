@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { buildRanking, KEYWORDS, makeChoiceQuestion, scoreAnswer } from "./game-engine";
+import { buildRanking, KEYWORDS, KEYWORD_MEANINGS, makeChoiceQuestion, scoreAnswer } from "./game-engine";
 
 export type RoomRole = "host" | "player" | "spectator";
 export type RoomPhase = "LOBBY" | "COUNTDOWN" | "PLAYING" | "ROUND_END" | "FINISHED";
@@ -111,7 +111,7 @@ function publicSnapshot(room: RoomMetadata) {
   return {
     room: {
       ...safeRoom,
-      currentQuestion: currentQuestion ? { options: currentQuestion.options } : undefined
+      currentQuestion: currentQuestion ? { prompt: KEYWORD_MEANINGS[currentQuestion.keyword_id], options: currentQuestion.options } : undefined
     },
     scoreboard: buildRanking(room.members.filter((member) => member.role === "player"))
   };
