@@ -44,7 +44,7 @@ async function getSnapshot(roomId: string) {
     room: {
       phase: string;
       roundId: number;
-      currentQuestion?: { options: number[] };
+      currentQuestion?: { prompt: string; options: number[] };
       members: Array<{ playerId: string; role: string; score: number; correct: number; streak: number; online?: boolean }>;
     };
     scoreboard: Array<{ rank: number; score: number; correct: number }>;
@@ -64,6 +64,8 @@ describe("Cloudflare Worker authoritative room and game core", () => {
     const snapshot = await getSnapshot(host.roomId);
     expect(snapshot.room.currentQuestion).toBeDefined();
     expect(snapshot.room.currentQuestion).not.toHaveProperty("keyword_id");
+    expect(snapshot.room.currentQuestion?.prompt).toEqual(expect.any(String));
+    expect(snapshot.room.currentQuestion?.prompt.length).toBeGreaterThan(0);
     expect(snapshot.room).not.toHaveProperty("correctAnswer");
   });
 
