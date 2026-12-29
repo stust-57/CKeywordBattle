@@ -108,8 +108,7 @@ function createCredentialApiServer({
     }
   }
 
-  async function issueForRoom(roomId, role) {
-    const playerId = `p_${randomCode(12)}`;
+  async function issueForRoom(roomId, role, playerId = `p_${randomCode(12)}`) {
     const mqttRole = role === "host" ? "spectator" : role;
     const credentials = await credentialManager.issueCredentials({ roomId, playerId, role: mqttRole });
     return {
@@ -160,10 +159,7 @@ function createCredentialApiServer({
           return json(res, 503, { error: "Unable to reserve room host slot" }, cors);
         }
         try {
-          const issued = await issueForRoom(roomId, requestedRole);
-          // issueForRoom generates its own player id; move the reservation to it.
-          ensureReservations(room).delete(playerId);
-          ensureReservations(room).add(issued.playerId);
+          const issued = await issueForRoom(roomId, requestedRole, playerId);
           if (requestedRole === "host") {
             const hostToken = randomCode(24);
             room.hostId = issued.playerId;
@@ -210,11 +206,7 @@ function createCredentialApiServer({
         if (role === "player" && !reservePlayerSlot(room, playerId, maxPlayers))
           return json(res, 409, { error: "房間已滿，最多 8 位玩家" }, cors);
         try {
-          const issued = await issueForRoom(roomId, role);
-          if (role === "player") {
-            ensureReservations(room).delete(playerId);
-            ensureReservations(room).add(issued.playerId);
-          }
+          const issued = await issueForRoom(roomId, role, playerId);
           return json(res, 200, issued, cors);
         } catch (err) {
           ensureReservations(room).delete(playerId);
