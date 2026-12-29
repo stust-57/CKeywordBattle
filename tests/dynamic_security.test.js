@@ -41,26 +41,26 @@ const managerFor = (fake, extra = {}) => createDynamicSecurityManager({
 });
 
 test("player and spectator ACLs are restricted to the same room and own write topics", () => {
-  const player = makeRoleAcl("ROOM12", "p_abc", "player");
-  const spectator = makeRoleAcl("ROOM12", "s_abc", "spectator");
+  const player = makeRoleAcl("583921", "p_abc", "player");
+  const spectator = makeRoleAcl("583921", "s_abc", "spectator");
   assert.ok(player.some(x => x.acltype === "publishClientSend" && x.topic.endsWith("/p_abc/answer")));
   assert.ok(spectator.some(x => x.acltype === "publishClientSend" && x.topic.endsWith("/s_abc/presence")));
   assert.ok(!spectator.some(x => x.topic.endsWith("/s_abc/answer")));
-  assert.ok(!player.some(x => x.topic === "ckb/v1/rooms/ROOM12/#"));
-  assert.ok(player.every(x => x.topic.startsWith("ckb/v1/rooms/ROOM12/")), "player ACL must never escape its room");
-  assert.ok(spectator.every(x => x.topic.startsWith("ckb/v1/rooms/ROOM12/")), "spectator ACL must never escape its room");
+  assert.ok(!player.some(x => x.topic === "ckb/v1/rooms/583921/#"));
+  assert.ok(player.every(x => x.topic.startsWith("ckb/v1/rooms/583921/")), "player ACL must never escape its room");
+  assert.ok(spectator.every(x => x.topic.startsWith("ckb/v1/rooms/583921/")), "spectator ACL must never escape its room");
   assert.ok(player.some(x => x.acltype === "subscribePattern" && x.topic.endsWith("/players/+/presence")));
 });
 
 test("temporary credentials create a role and client and return an independent secret", async () => {
   const fake = fakeMqtt();
   const manager = managerFor(fake);
-  const issued = await manager.issueCredentials({ roomId: "ROOM12", playerId: "p_abc", role: "player" });
+  const issued = await manager.issueCredentials({ roomId: "583921", playerId: "p_abc", role: "player" });
   assert.equal(fake.client.subscriptions[0].topic, RESPONSE_TOPIC);
   assert.equal(fake.client.published[0].topic, CONTROL_TOPIC);
   assert.equal(fake.client.published[0].payload.commands[0].command, "createRole");
   assert.equal(fake.client.published[1].payload.commands[0].command, "createClient");
-  assert.equal(issued.username, "ckb_ROOM12_p_abc");
+  assert.equal(issued.username, "ckb_583921_p_abc");
   assert.equal(issued.clientId, "ckb_p_abc");
   assert.ok(issued.password.length >= 40);
   assert.notEqual(issued.password, "server-secret");
@@ -79,7 +79,7 @@ test("failed client creation rolls back its temporary role", async () => {
     if (callback) callback(null);
   };
   const manager = managerFor(fake);
-  await assert.rejects(manager.issueCredentials({ roomId: "ROOM12", playerId: "p_abc", role: "player" }), /rejected/);
+  await assert.rejects(manager.issueCredentials({ roomId: "583921", playerId: "p_abc", role: "player" }), /rejected/);
   assert.deepEqual(fake.client.published.map(x => x.payload.commands[0].command), ["createRole", "createClient", "deleteRole"]);
   await manager.close();
 });
@@ -88,8 +88,8 @@ test("invalid room, player and role are rejected before broker mutation", async 
   const fake = fakeMqtt();
   const manager = managerFor(fake);
   await assert.rejects(manager.issueCredentials({ roomId: "../bad", playerId: "p1" }), /Invalid room/);
-  await assert.rejects(manager.issueCredentials({ roomId: "ROOM12", playerId: "p/1" }), /Invalid player/);
-  await assert.rejects(manager.issueCredentials({ roomId: "ROOM12", playerId: "p1", role: "admin" }), /Invalid member role/);
+  await assert.rejects(manager.issueCredentials({ roomId: "583921", playerId: "p/1" }), /Invalid player/);
+  await assert.rejects(manager.issueCredentials({ roomId: "583921", playerId: "p1", role: "admin" }), /Invalid member role/);
   assert.equal(fake.client.published.length, 0);
   await manager.close();
 });
@@ -97,7 +97,7 @@ test("invalid room, player and role are rejected before broker mutation", async 
 test("revocation removes both temporary client and role", async () => {
   const fake = fakeMqtt();
   const manager = managerFor(fake);
-  const issued = await manager.issueCredentials({ roomId: "ROOM12", playerId: "p_abc", role: "player" });
+  const issued = await manager.issueCredentials({ roomId: "583921", playerId: "p_abc", role: "player" });
   fake.client.published.length = 0;
   await manager.revokeCredentials(issued);
   assert.deepEqual(fake.client.published.map(x => x.payload.commands[0].command), ["deleteClient", "deleteRole"]);
@@ -107,10 +107,10 @@ test("revocation removes both temporary client and role", async () => {
 test("room cleanup revokes all credentials issued for that room", async () => {
   const fake = fakeMqtt();
   const manager = managerFor(fake);
-  await manager.issueCredentials({ roomId: "ROOM12", playerId: "p_abc", role: "player" });
-  await manager.issueCredentials({ roomId: "ROOM12", playerId: "s_abc", role: "spectator" });
+  await manager.issueCredentials({ roomId: "583921", playerId: "p_abc", role: "player" });
+  await manager.issueCredentials({ roomId: "583921", playerId: "s_abc", role: "spectator" });
   fake.client.published.length = 0;
-  await manager.revokeRoomCredentials("ROOM12");
+  await manager.revokeRoomCredentials("583921");
   assert.deepEqual(fake.client.published.map(x => x.payload.commands[0].command).sort(),
     ["deleteClient", "deleteClient", "deleteRole", "deleteRole"]);
   await manager.close();
@@ -119,7 +119,7 @@ test("room cleanup revokes all credentials issued for that room", async () => {
 test("temporary credentials expire automatically", async () => {
   const fake = fakeMqtt();
   const manager = managerFor(fake, { credentialTtlMs: 20 });
-  await manager.issueCredentials({ roomId: "ROOM12", playerId: "p_expire", role: "player" });
+  await manager.issueCredentials({ roomId: "583921", playerId: "p_expire", role: "player" });
   await new Promise(resolve => setTimeout(resolve, 60));
   assert.ok(fake.client.published.some(x => x.payload.commands[0].command === "deleteClient"));
   assert.ok(fake.client.published.some(x => x.payload.commands[0].command === "deleteRole"));
