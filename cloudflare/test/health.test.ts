@@ -45,7 +45,7 @@ async function getSnapshot(roomId: string) {
       phase: string;
       roundId: number;
       currentQuestion?: { options: number[] };
-      members: Array<{ role: string; score: number; correct: number; streak: number }>;
+      members: Array<{ playerId: string; role: string; score: number; correct: number; streak: number; online?: boolean }>;
     };
     scoreboard: Array<{ rank: number; score: number; correct: number }>;
   };
@@ -230,9 +230,37 @@ describe("Cloudflare Worker authoritative room and game core", () => {
       { headers: { origin: "https://stust-57.github.io", upgrade: "websocket" } }
     );
     expect(upgrade.status).toBe(101);
-    const socket = (upgrade as Response & { webSocket?: WebSocket }).webSocket;
-    socket?.accept();
-    socket?.close(1000, "test complete");
+    const socket = (upgrade as Response & { webSocket?: WebSocket }).webSocket!;
+    const initialSnapshot = new Promise<Record<string, unknown>>((resolve) => {
+      socket.addEventListener("message", (event) => resolve(JSON.parse(String(event.data))), { once: true });
+    });
+    socket.accept();
+    await expect(initialSnapshot).resolves.toMatchObject({ type: "snapshot" });
+
+    const pong = new Promise<Record<string, unknown>>((resolve) => {
+      socket.addEventListener("message", (event) => resolve(JSON.parse(String(event.data))), { once: true });
+    });
+    socket.send(JSON.stringify({ type: "ping" }));
+    await expect(pong).resolves.toMatchObject({ type: "pong" });
+    socket.close(1000, "simulate disconnect");
+
+    const reconnectTicketResponse = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/ws-ticket", {
+      method: "POST",
+      headers: { authorization: "Bearer " + host.token }
+    });
+    const reconnectTicket = await reconnectTicketResponse.json() as { ticket: string };
+    const reconnect = await workerFetch(
+      "https://ckb.test/ws/" + host.roomId + "?ticket=" + encodeURIComponent(reconnectTicket.ticket),
+      { headers: { origin: "https://stust-57.github.io", upgrade: "websocket" } }
+    );
+    expect(reconnect.status).toBe(101);
+    const reconnectSocket = (reconnect as Response & { webSocket?: WebSocket }).webSocket!;
+    reconnectSocket.accept();
+    const snapshot = await getSnapshot(host.roomId);
+    expect(snapshot.room.members).toHaveLength(1);
+    expect(snapshot.room.members[0].playerId).toBe(host.playerId);
+    expect(snapshot.room.members[0].online).toBe(true);
+    reconnectSocket.close(1000, "test complete");
 
     const replay = await workerFetch(
       "https://ckb.test/ws/" + host.roomId + "?ticket=" + encodeURIComponent(ticketData.ticket),
