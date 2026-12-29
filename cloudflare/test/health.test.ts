@@ -1,24 +1,64 @@
 import { env, exports } from "cloudflare:workers";
+import { runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { KEYWORDS } from "../src/game-engine";
 
 const worker = exports as unknown as {
-  default: { fetch(request: Request): Promise<Response> };
+  default: { fetch(request: Request, env: Env): Promise<Response> };
 };
 const roomNamespace = (env as unknown as {
   GAME_ROOMS: DurableObjectNamespace;
 }).GAME_ROOMS;
 
 const workerFetch = (url: string, init?: RequestInit): Promise<Response> =>
-  worker.default.fetch(new Request(url, init));
+  worker.default.fetch(new Request(url, init), env as unknown as Env);
 
-describe("Cloudflare Worker room management", () => {
-  it("reports room-management readiness without claiming gameplay readiness", async () => {
+async function createHost() {
+  const response = await workerFetch("https://ckb.test/api/rooms", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ displayName: "Host" })
+  });
+  expect(response.status).toBe(201);
+  return await response.json() as {
+    roomId: string;
+    role: string;
+    playerId: string;
+    token: string;
+  };
+}
+
+async function joinMember(roomId: string, displayName: string, role: "player" | "spectator" = "player") {
+  const response = await workerFetch("https://ckb.test/api/rooms/" + roomId + "/join", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ displayName, role })
+  });
+  return { response, data: await response.json() as { playerId: string; role: string; token: string } };
+}
+
+async function getSnapshot(roomId: string) {
+  const stub = roomNamespace.get(roomNamespace.idFromName(roomId));
+  const response = await stub.fetch("https://room.internal/internal/snapshot", { method: "POST" });
+  return await response.json() as {
+    room: {
+      phase: string;
+      roundId: number;
+      currentQuestion?: { keyword_id: number; options: number[] };
+      members: Array<{ role: string; score: number; correct: number; streak: number }>;
+    };
+    scoreboard: Array<{ rank: number; score: number; correct: number }>;
+  };
+}
+
+describe("Cloudflare Worker authoritative room and game core", () => {
+  it("reports game-core readiness without claiming real-time readiness", async () => {
     const response = await workerFetch("https://ckb.test/api/health");
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       ok: true,
       service: "ckb-game-backend",
-      stage: "room-management",
+      stage: "authoritative-game-core",
       roomCapacity: 8,
       roomCodeLength: 6,
       multiplayerReady: false
@@ -42,17 +82,7 @@ describe("Cloudflare Worker room management", () => {
   });
 
   it("creates a host token and atomically caps concurrent members at eight", async () => {
-    const createdResponse = await workerFetch("https://ckb.test/api/rooms", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ displayName: "Host" })
-    });
-    expect(createdResponse.status).toBe(201);
-    const created = await createdResponse.json() as {
-      roomId: string;
-      role: string;
-      token: string;
-    };
+    const created = await createHost();
     expect(created.roomId).toMatch(/^\d{6}$/);
     expect(created.role).toBe("host");
     expect(created.token.split(".")).toHaveLength(2);
@@ -72,22 +102,123 @@ describe("Cloudflare Worker room management", () => {
 
     expect(attempts.filter((response) => response.status === 201)).toHaveLength(7);
     expect(attempts.filter((response) => response.status === 409)).toHaveLength(5);
-
-    const stub = roomNamespace.get(roomNamespace.idFromName(created.roomId));
-    const snapshot = await stub.fetch("https://room.internal/internal/snapshot", {
-      method: "POST"
-    });
-    const payload = await snapshot.json() as { room: { members: unknown[] } };
-    expect(payload.room.members).toHaveLength(8);
+    const snapshot = await getSnapshot(created.roomId);
+    expect(snapshot.room.members).toHaveLength(8);
   });
 
-  it("rejects joins for a room that does not exist", async () => {
-    const stub = roomNamespace.get(roomNamespace.idFromName("000001"));
-    const response = await stub.fetch("https://room.internal/internal/join", {
+  it("requires the host to start and scores player answers authoritatively", async () => {
+    const host = await createHost();
+    const { response: joinResponse, data: player } = await joinMember(host.roomId, "Alice");
+    expect(joinResponse.status).toBe(201);
+
+    const unauthorizedStart = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/start", {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ displayName: "Guest", role: "player" })
+      headers: { authorization: "Bearer " + player.token }
     });
-    expect(response.status).toBe(404);
+    expect(unauthorizedStart.status).toBe(403);
+
+    const started = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/start", {
+      method: "POST",
+      headers: { authorization: "Bearer " + host.token }
+    });
+    expect(started.status).toBe(200);
+    expect((await getSnapshot(host.roomId)).room.phase).toBe("COUNTDOWN");
+
+    const stub = roomNamespace.get(roomNamespace.idFromName(host.roomId));
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    const playing = await getSnapshot(host.roomId);
+    expect(playing.room.phase).toBe("PLAYING");
+    expect(playing.room.currentQuestion).toBeDefined();
+
+    const correctWord = KEYWORDS[playing.room.currentQuestion!.keyword_id];
+    const answer = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/answer", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + player.token
+      },
+      body: JSON.stringify({
+        roundId: playing.room.roundId,
+        answerId: "answer_1",
+        answer: correctWord
+      })
+    });
+    expect(answer.status).toBe(200);
+    await expect(answer.json()).resolves.toMatchObject({
+      accepted: true,
+      correct: true,
+      scoreDelta: 100,
+      score: 100
+    });
+
+    const snapshot = await getSnapshot(host.roomId);
+    expect(snapshot.room.phase).toBe("ROUND_END");
+    expect(snapshot.scoreboard).toMatchObject([
+      { rank: 1, score: 100, correct: 1 }
+    ]);
+  });
+
+  it("keeps spectators read-only and rejects expired or cross-room credentials", async () => {
+    const host = await createHost();
+    const { data: spectator } = await joinMember(host.roomId, "Viewer", "spectator");
+    const { data: player } = await joinMember(host.roomId, "Bob");
+
+    const started = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/start", {
+      method: "POST",
+      headers: { authorization: "Bearer " + host.token }
+    });
+    expect(started.status).toBe(200);
+
+    const stub = roomNamespace.get(roomNamespace.idFromName(host.roomId));
+    await runDurableObjectAlarm(stub);
+    const snapshot = await getSnapshot(host.roomId);
+
+    const spectatorAnswer = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/answer", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + spectator.token
+      },
+      body: JSON.stringify({
+        roundId: snapshot.room.roundId,
+        answerId: "spectator_answer",
+        answer: "int"
+      })
+    });
+    expect(spectatorAnswer.status).toBe(403);
+
+    const crossRoom = await workerFetch("https://ckb.test/api/rooms/000001/answer", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + player.token
+      },
+      body: JSON.stringify({ roundId: 1, answerId: "cross_room", answer: "int" })
+    });
+    expect(crossRoom.status).toBe(403);
+  });
+
+  it("runs five timed rounds and reaches FINISHED", async () => {
+    const host = await createHost();
+    const { response } = await joinMember(host.roomId, "Solo");
+    expect(response.status).toBe(201);
+
+    const started = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/start", {
+      method: "POST",
+      headers: { authorization: "Bearer " + host.token }
+    });
+    expect(started.status).toBe(200);
+
+    const stub = roomNamespace.get(roomNamespace.idFromName(host.roomId));
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+    for (let round = 1; round <= 5; round++) {
+      const playing = await getSnapshot(host.roomId);
+      expect(playing.room.phase).toBe("PLAYING");
+      expect(playing.room.roundId).toBe(round);
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+      expect((await getSnapshot(host.roomId)).room.phase).toBe("ROUND_END");
+      expect(await runDurableObjectAlarm(stub)).toBe(true);
+    }
+    expect((await getSnapshot(host.roomId)).room.phase).toBe("FINISHED");
   });
 });

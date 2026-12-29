@@ -1,4 +1,4 @@
-import { createRoomCode, signRoomToken } from "./auth";
+import { createRoomCode, signRoomToken, verifyRoomToken } from "./auth";
 import { GameRoom } from "./game-room";
 
 export { GameRoom };
@@ -71,6 +71,20 @@ async function issueToken(
     iat: now,
     exp: now + TOKEN_TTL_SECONDS
   }, env.TOKEN_SECRET!);
+}
+
+async function authenticate(
+  request: Request,
+  env: Env,
+  roomId: string
+): Promise<Awaited<ReturnType<typeof verifyRoomToken>>> {
+  if (!hasTokenSecret(env)) return null;
+  const authorization = request.headers.get("authorization") || "";
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) return null;
+  const payload = await verifyRoomToken(match[1], env.TOKEN_SECRET!);
+  if (!payload || payload.room !== roomId) return null;
+  return payload;
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown> | null> {
@@ -147,6 +161,48 @@ async function joinRoom(env: Env, roomId: string, body: Record<string, unknown>)
   }, 201);
 }
 
+async function startRoom(request: Request, env: Env, roomId: string): Promise<Response> {
+  const token = await authenticate(request, env, roomId);
+  if (!token || token.role !== "host") return json({ error: "Host authorization required" }, 403);
+
+  const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(roomId));
+  const response = await stub.fetch("https://room.internal/internal/start", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ playerId: token.sub })
+  });
+  return new Response(response.body, {
+    status: response.status,
+    headers: response.headers
+  });
+}
+
+async function submitAnswer(
+  request: Request,
+  env: Env,
+  roomId: string,
+  body: Record<string, unknown>
+): Promise<Response> {
+  const token = await authenticate(request, env, roomId);
+  if (!token || token.role !== "player") return json({ error: "Player authorization required" }, 403);
+
+  const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(roomId));
+  const response = await stub.fetch("https://room.internal/internal/answer", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      playerId: token.sub,
+      roundId: body.roundId,
+      answerId: body.answerId,
+      answer: body.answer
+    })
+  });
+  return new Response(response.body, {
+    status: response.status,
+    headers: response.headers
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -167,7 +223,7 @@ export default {
       return json({
         ok: true,
         service: "ckb-game-backend",
-        stage: "room-management",
+        stage: "authoritative-game-core",
         roomCapacity: 8,
         roomCodeLength: 6,
         tokenTtlSeconds: TOKEN_TTL_SECONDS,
@@ -179,6 +235,18 @@ export default {
       const body = await readBody(request);
       if (!body) return json({ error: "Invalid JSON body" }, 400, cors);
       return withCors(await createRoom(env, body), cors);
+    }
+
+    const startMatch = url.pathname.match(/^\/api\/rooms\/(\d{6})\/start$/);
+    if (request.method === "POST" && startMatch) {
+      return withCors(await startRoom(request, env, startMatch[1]), cors);
+    }
+
+    const answerMatch = url.pathname.match(/^\/api\/rooms\/(\d{6})\/answer$/);
+    if (request.method === "POST" && answerMatch) {
+      const body = await readBody(request);
+      if (!body) return json({ error: "Invalid JSON body" }, 400, cors);
+      return withCors(await submitAnswer(request, env, answerMatch[1], body), cors);
     }
 
     const joinMatch = url.pathname.match(/^\/api\/rooms\/([^/]+)\/join$/);
