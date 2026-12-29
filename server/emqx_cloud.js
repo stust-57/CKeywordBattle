@@ -62,8 +62,14 @@ function createEmqxCloudCredentialManager({
   if (parsed.protocol !== "https:") {
     throw new Error("EMQX_API_URL must use HTTPS");
   }
-  const baseUrl = apiUrl.replace(/\/+$/, "").replace(/\/api\/v5$/i, "");
-  const apiBase = `${baseUrl}/api/v5`;
+  const apiPath = parsed.pathname.replace(/\\/+$/, "");
+  if (apiPath && apiPath !== "/api/v5") {
+    throw new Error("EMQX_API_URL must be a host URL, optionally ending in /api/v5");
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error("EMQX_API_URL must not include query parameters or fragments");
+  }
+  const apiBase = `${parsed.origin}/api/v5`;
   const authorization = `Basic ${Buffer.from(`${apiKey}:${apiSecret}`).toString("base64")}`;
   const expiryTimers = new Map();
   const roomCredentials = new Map();
