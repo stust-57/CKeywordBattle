@@ -304,7 +304,7 @@ CKB.QR = (function () {
       const q = t.includes("?") ? t.slice(t.indexOf("?") + 1) : "";
       const p = new URLSearchParams(q);
       const room = (p.get("room") || "").toUpperCase();
-      if (!/^[A-Z0-9]{4,12}$/.test(room)) return null;
+      if (!/^\\d{6}$/.test(room)) return null;
       const role = p.get("role") === "spectator" ? "spectator" : "player";
       const host = (p.get("host") || "").trim();
       const rawPort = p.get("port") || "";
@@ -316,7 +316,7 @@ CKB.QR = (function () {
       return { room, role, host, port, hasBroker };
     }
     const upper = t.toUpperCase();
-    if (/^[A-Z0-9]{4,12}$/.test(upper))
+    if (/^\\d{6}$/.test(upper))
       return { room: upper, role: "player", host: "", port: 0, hasBroker: false };
     return null;
   }
