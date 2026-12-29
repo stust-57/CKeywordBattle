@@ -150,6 +150,7 @@ test("remote room creation requests host credentials before MQTT connection", as
   const h = createHarness();
   await h.clickCreateRemote();
   assert.ok(h.fetchCalls[0].url.endsWith("/api/rooms"));
+  assert.equal(JSON.parse(h.fetchCalls[0].options.body).role, "host");
   assert.equal(h.connectCalls.length, 1, "remote join should connect; statuses: " + h.statuses.join(" | "));
   assert.equal(h.connectCalls[0].username, "ckb_temp");
   assert.equal(h.timers.length, 0);
@@ -184,6 +185,13 @@ test("explicit local demo button continues to start the demo mode", () => {
   assert.equal(h.connectCalls.length, 0);
   assert.equal(h.timers.length, 1);
   assert.ok(h.statuses.some(x => x.includes("已建立示範房間")));
+});
+
+test("QR parser accepts only six-digit numeric room codes", () => {
+  const h = createHarness();
+  assert.equal(h.CKB.QR.parseJoinText("583921").room, "583921");
+  assert.equal(h.CKB.QR.parseJoinText("ABC123"), null);
+  assert.equal(h.CKB.QR.parseJoinText("12345"), null);
 });
 
 test("shareable web join URL includes Broker host and WebSocket port", () => {
