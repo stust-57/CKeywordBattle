@@ -1,4 +1,4 @@
-name: Room Code Join Tests # room-code-join regression suite
+name: Global Internet Room Code Tests # VPS multiplayer regression suite
 
 on:
   pull_request:
@@ -42,6 +42,6 @@ jobs:
           node --check web/js/task3.js
           node --check web/js/qr.js
 
-      - name: Run LAN and multiplayer regression tests
+      - name: Run global multiplayer regression tests
         working-directory: server
         run: npm test
