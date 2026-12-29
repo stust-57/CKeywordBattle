@@ -134,3 +134,76 @@ Web 版任務 3 的「Credential API」欄位必須填入後端 API 的 HTTPS or
 Mosquitto WSS listener 範本使用 `8443`。請將 `MQTT_WS_HOST` 設為同一個公開 DNS 名稱，並確認其 TLS 憑證涵蓋該名稱。GitHub Pages 本身只提供靜態前端，不會執行此 Credential API 或 MQTT Broker。
 
 範例環境變數請參考 `.env.example`。部署時請把 `WEB_ORIGIN=https://stust-57.github.io`、`MQTT_WS_HOST`、`MQTT_WS_PORT=8443`、`MQTT_WS_TLS=true` 與既有 MQTT/Dynamic Security 機密設定一併放在後端環境變數。
+
+## EMQX Cloud deployment (W2)
+
+The W2 branch supports **EMQX Cloud Dedicated / Dedicated Flex** through
+`server/emqx_cloud.js`. The manager creates a non-superuser MQTT account,
+adds username-scoped topic rules, and on expiry/room cleanup kicks the active
+client and deletes both the authorization rules and authentication account.
+
+**EMQX Cloud Serverless is not supported for automatic temporary credential
+provisioning**: its documented Broker Deployment API exposes client, subscription,
+and message operations, but not the built-in authentication-user / authorization
+rule management endpoints used by this implementation. Use Dedicated or
+Dedicated Flex for this W2 credential flow.
+
+### One-time EMQX Cloud console setup
+
+1. Create a Dedicated or Dedicated Flex deployment.
+2. Under Access Control -> Authentication, enable the password-based built-in
+   database authenticator.
+3. Under Access Control -> Authorization, enable the built-in database
+   authorizer. Configure the global fallback to deny unmatched operations
+   (whitelist mode where available; otherwise add an All Users deny rule for
+   `#`). Ensure no earlier authorizer grants broad access.
+4. Create a non-superuser service account named `ckb_service` under
+   Authentication. Give this account permission to publish and subscribe to
+   `ckb/v1/rooms/#` using a username-scoped authorization rule. Do not grant
+   this account superuser status.
+5. Create a Deployment API Key with the required permissions for:
+   - POST/DELETE `/api/v5/authentication/password_based:built_in_database/users`
+   - POST/DELETE `/api/v5/authorization/sources/built_in_database/rules/users`
+   - DELETE `/api/v5/clients/{clientid}`
+6. Copy the Deployment App ID and App Secret into the backend environment only.
+   Never put them in `web/`, browser JavaScript, or a public repository.
+7. Set `MQTT_URL`, `MQTT_WS_HOST`, and `MQTT_WS_PORT` to the exact broker
+   connection values shown in the deployment Overview. Serverless uses WSS
+   port 8084; Dedicated Flex commonly exposes WSS on 8084 when TLS is enabled.
+   Verify the actual port shown by your deployment.
+
+### Environment
+
+Copy `.env.example` into a private environment file or process manager secret
+store, then set `BROKER_PROVIDER=emqx-cloud`. Required variables are
+`MQTT_URL`, `MQTT_USER`, `MQTT_PASS`, `EMQX_API_URL`, `EMQX_API_KEY`,
+`EMQX_API_SECRET`, and `MQTT_WS_HOST`. The API URL should be the HTTPS
+management API host; the manager appends `/api/v5`.
+
+Run:
+
+```sh
+npm install
+npm test
+npm start
+```
+
+The API manager uses EMQX Cloud's built-in database API. It creates each
+temporary username as `ckb_{roomId}_{playerId}`, applies same-room read
+permissions, allows only that player's presence and (for players) answer
+publish, and appends a room-topic deny rule. Spectators do not receive answer
+publish permission. Credential expiry and match cleanup attempt to kick the
+client, remove its ACL rules, and delete its authentication user.
+
+### Required broker authorization checks
+
+Before public play, verify with two disposable users that:
+- player A can publish only its own presence and answer topics;
+- player B cannot publish as player A;
+- spectators cannot publish any answer;
+- users cannot subscribe to another room;
+- the service account can receive presence/answer and publish room state,
+  question, and scoreboard;
+- a revoked user's existing connection is kicked and cannot reconnect.
+
+EMQX Cloud API reference: https://docs.emqx.com/en/cloud/latest/api/dedicated.html
