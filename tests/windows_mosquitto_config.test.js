@@ -10,8 +10,8 @@ const env = fs.readFileSync(path.join(__dirname, "..", "server", ".env.example")
 
 test("Windows Mosquitto config enables Dynamic Security globally for all LAN listeners", () => {
   assert.match(config, /^per_listener_settings false$/m);
-  assert.match(config, /^plugin "C:\/Program Files\/mosquitto\/mosquitto_dynamic_security\.dll"$/m);
-  assert.match(config, /^plugin_opt_config_file C:\/ProgramData\/mosquitto\/dynamic-security\.json$/m);
+  assert.match(config, /^plugin "@MOSQUITTO_DIR@\/mosquitto_dynamic_security\.dll"$/m);
+  assert.match(config, /^plugin_opt_config_file @DATA_DIR@\/dynamic-security\.json$/m);
   assert.match(config, /^listener @MQTT_PORT@ 0\.0\.0\.0$/m);
   assert.match(config, /^listener @WS_PORT@ 0\.0\.0\.0$/m);
   assert.match(config, /^protocol websockets$/m);
