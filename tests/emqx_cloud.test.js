@@ -117,11 +117,29 @@ test("manager rejects invalid configuration, insecure API URL and invalid identi
   assert.throws(() => createEmqxCloudCredentialManager({
     apiUrl: "https://emqx-api.example.test", apiKey: "", apiSecret: "secret"
   }), /are required/);
+  assert.throws(() => createEmqxCloudCredentialManager({
+    apiUrl: "https://emqx-api.example.test/unexpected", apiKey: "id", apiSecret: "secret"
+  }), /host URL/);
+  const withApiPath = createEmqxCloudCredentialManager({
+    apiUrl: "https://emqx-api.example.test/api/v5", apiKey: "id", apiSecret: "secret",
+    fetchImpl: async () => ({ ok: true, status: 204, async text() { return ""; } })
+  });
+  await withApiPath.close();
 
   const fake = fakeFetch();
   const credentialManager = manager(fake);
   await assert.rejects(credentialManager.issueCredentials({ roomId: "../bad", playerId: "p1" }), /Invalid room/);
   await assert.rejects(credentialManager.issueCredentials({ roomId: "ROOM12", playerId: "p/1" }), /Invalid player/);
   assert.equal(fake.calls.length, 0);
+  await credentialManager.close();
+});
+
+test("temporary credentials are revoked automatically after their TTL", async () => {
+  const fake = fakeFetch();
+  const credentialManager = manager(fake, { credentialTtlMs: 20 });
+  await credentialManager.issueCredentials({ roomId: "ROOM12", playerId: "p_expire", role: "player" });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.ok(fake.calls.some(x => x.method === "DELETE" && x.url.endsWith("/clients/ckb_p_expire")));
+  assert.ok(fake.calls.some(x => x.method === "DELETE" && x.url.endsWith("/users/ckb_ROOM12_p_expire")));
   await credentialManager.close();
 });
