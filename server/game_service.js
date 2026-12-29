@@ -14,6 +14,7 @@ const mqtt = require("mqtt");
 const fs = require("fs");
 const path = require("path");
 const { createDynamicSecurityManager } = require("./dynamic_security");
+const { createEmqxCloudCredentialManager } = require("./emqx_cloud");
 const { createCredentialApiServer } = require("./credential_api");
 const { createRetainedRegistry } = require("./retained_state");
 const {
@@ -39,6 +40,7 @@ const TICK_MS = 250;
 const MQTT_URL = process.env.MQTT_URL;
 const MQTT_USER = process.env.MQTT_USER || "";
 const MQTT_PASS = process.env.MQTT_PASS || "";
+const BROKER_PROVIDER = String(process.env.BROKER_PROVIDER || "mosquitto-dynsec").toLowerCase();
 const DYNSEC_URL = process.env.DYNSEC_URL || MQTT_URL;
 const DYNSEC_USER = process.env.DYNSEC_USER;
 const DYNSEC_PASS = process.env.DYNSEC_PASS;
@@ -49,9 +51,20 @@ if (!MQTT_URL) {
 }
 
 const rooms = new Map();
-const credentialManager = createDynamicSecurityManager({
-  mqtt, url: DYNSEC_URL, username: DYNSEC_USER, password: DYNSEC_PASS
-});
+let credentialManager;
+if (BROKER_PROVIDER === "emqx-cloud") {
+  credentialManager = createEmqxCloudCredentialManager({
+    apiUrl: process.env.EMQX_API_URL,
+    apiKey: process.env.EMQX_API_KEY,
+    apiSecret: process.env.EMQX_API_SECRET
+  });
+} else if (BROKER_PROVIDER === "mosquitto-dynsec") {
+  credentialManager = createDynamicSecurityManager({
+    mqtt, url: DYNSEC_URL, username: DYNSEC_USER, password: DYNSEC_PASS
+  });
+} else {
+  throw new Error("BROKER_PROVIDER must be emqx-cloud or mosquitto-dynsec");
+}
 
 // W2.5: retained `state`/`scoreboard` outlive this process (mosquitto
 // `persistence true` writes them to disk), so we persist which room ids own
@@ -179,7 +192,7 @@ let didStartupCleanup = false;
 function startCredentialApiWhenReady() {
   if (!brokerConnected || !dynsecReady || apiStarted) return;
   if (!process.env.MQTT_WS_HOST) {
-    console.error("[ckb-api] MQTT_WS_HOST is required; refusing to issue credentials without a public WSS endpoint.");
+    console.error("[ckb-api] MQTT_WS_HOST is required; refusing to issue credentials without a broker WebSocket endpoint.");
     return;
   }
   apiStarted = true;
