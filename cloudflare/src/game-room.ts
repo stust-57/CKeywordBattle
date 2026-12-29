@@ -281,11 +281,6 @@ export class GameRoom extends DurableObject<GameRoomEnv> {
     const room = await this.ctx.storage.get<RoomMetadata>("metadata");
     if (!room || !room.phaseEndsAt) return;
 
-    if (now < room.phaseEndsAt) {
-      await this.ctx.storage.setAlarm(room.phaseEndsAt);
-      return;
-    }
-
     if (room.phase === "COUNTDOWN") {
       beginNextRound(room, now);
     } else if (room.phase === "PLAYING") {
