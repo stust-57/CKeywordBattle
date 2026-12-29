@@ -233,7 +233,8 @@ describe("Cloudflare Worker authoritative room and game core", () => {
     });
     expect(response.status).toBe(403);
   });
-\n  it("runs five timed rounds and reaches FINISHED", async () => {
+
+  it("runs five timed rounds and reaches FINISHED", async () => {
     const host = await createHost();
     const { response } = await joinMember(host.roomId, "Solo");
     expect(response.status).toBe(201);
