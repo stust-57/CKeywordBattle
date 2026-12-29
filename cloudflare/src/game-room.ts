@@ -302,8 +302,12 @@ export class GameRoom extends DurableObject<GameRoomEnv> {
       member.correct += scored.correctDelta;
       member.streak = scored.nextStreak;
 
-      const onlinePlayers = room.members.filter((item) => item.role === "player" && item.online);
-      const allAnswered = onlinePlayers.length > 0 && onlinePlayers.every((item) => item.answered);
+      const allPlayers = room.members.filter((item) => item.role === "player");
+      const onlinePlayers = allPlayers.filter((item) => item.online);
+      // During the temporary HTTP bridge, there may be no WebSocket clients yet.
+      // Once at least one player is connected, disconnected players do not block the round.
+      const activePlayers = onlinePlayers.length > 0 ? onlinePlayers : allPlayers;
+      const allAnswered = activePlayers.length > 0 && activePlayers.every((item) => item.answered);
       if (allAnswered) {
         room.phase = "ROUND_END";
         room.phaseEndsAt = now + ROUND_END_MS;
