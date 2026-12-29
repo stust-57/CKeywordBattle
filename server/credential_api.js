@@ -11,13 +11,14 @@ function randomCode(length = 12) {
   return value;
 }
 
-function json(res, status, body) {
+function json(res, status, body, cors = {}) {
   const payload = Buffer.from(JSON.stringify(body));
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "content-length": payload.length,
     "cache-control": "no-store",
-    "x-content-type-options": "nosniff"
+    "x-content-type-options": "nosniff",
+    ...cors
   });
   res.end(payload);
 }
@@ -28,6 +29,9 @@ function createCredentialApiServer({
   createRoom,
   startRoom,
   webOrigin = "",
+  mqttHost = "",
+  mqttWsPort = 8443,
+  mqttWsTls = true,
   maxBodyBytes = 2048,
   rateLimit = 30,
   rateWindowMs = 60_000
@@ -38,6 +42,12 @@ function createCredentialApiServer({
   if (typeof createRoom !== "function") throw new TypeError("createRoom callback is required");
 
   const buckets = new Map();
+  const corsHeaders = (origin) => origin && origin === webOrigin ? {
+    "access-control-allow-origin": origin,
+    "vary": "Origin",
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "content-type"
+  } : {};
 
   function allowRequest(ip) {
     const now = Date.now();
@@ -79,7 +89,9 @@ function createCredentialApiServer({
       mqtt: {
         username: credentials.username,
         password: credentials.password,
-        clientId: credentials.clientId
+        clientId: credentials.clientId,
+        ...(mqttHost ? { host: mqttHost } : {}),
+        ...(mqttHost ? { port: Number(mqttWsPort), tls: Boolean(mqttWsTls) } : {})
       },
       expiresAt: credentials.expiresAt
     };
@@ -88,21 +100,20 @@ function createCredentialApiServer({
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin || "";
     if (origin && origin !== webOrigin) return json(res, 403, { error: "Origin not allowed" });
-    if (origin && webOrigin && origin === webOrigin) {
-      res.setHeader("access-control-allow-origin", origin);
-      res.setHeader("vary", "Origin");
-      res.setHeader("access-control-allow-methods", "POST, OPTIONS");
-      res.setHeader("access-control-allow-headers", "content-type");
-    }
+    const cors = corsHeaders(origin);
     if (req.method === "OPTIONS") {
-      res.writeHead(204);
+      if (origin && origin !== webOrigin) return json(res, 403, { error: "Origin not allowed" });
+      res.writeHead(204, {
+        ...cors,
+        "access-control-max-age": "600"
+      });
       return res.end();
     }
     if (!allowRequest(req.socket.remoteAddress || "unknown"))
-      return json(res, 429, { error: "Too many requests" });
+      return json(res, 429, { error: "Too many requests" }, cors);
 
     const url = new URL(req.url, "http://localhost");
-    if (req.method !== "POST") return json(res, 405, { error: "Method not allowed" });
+    if (req.method !== "POST") return json(res, 405, { error: "Method not allowed" }, cors);
 
     try {
       const body = await readBody(req);
@@ -112,7 +123,7 @@ function createCredentialApiServer({
           const candidate = randomCode(12);
           if (!rooms.has(candidate)) { roomId = candidate; break; }
         }
-        if (!roomId) return json(res, 503, { error: "Unable to allocate room" });
+        if (!roomId) return json(res, 503, { error: "Unable to allocate room" }, cors);
         const requestedRole = body.role === "host" ? "host" : "player";
         createRoom(roomId);
         try {
@@ -127,7 +138,7 @@ function createCredentialApiServer({
             }
             return json(res, 201, { ...issued, hostToken });
           }
-          return json(res, 201, issued);
+          return json(res, 201, issued, cors);
         } catch (err) {
           rooms.delete(roomId);
           throw err;
@@ -155,14 +166,16 @@ function createCredentialApiServer({
       const match = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/join$/);
       if (match) {
         const roomId = match[1];
-        if (!rooms.has(roomId)) return json(res, 404, { error: "Room not found" });
-        const role = body.role === "spectator" ? "spectator" : "player";
+        if (!rooms.has(roomId)) return json(res, 404, { error: "Room not found" }, cors);
+        const role = body.role || "player";
+        if (role !== "player" && role !== "spectator")
+          return json(res, 400, { error: "role must be player or spectator" }, cors);
         const issued = await issueForRoom(roomId, role);
-        return json(res, 200, issued);
+        return json(res, 200, issued, cors);
       }
-      return json(res, 404, { error: "Not found" });
+      return json(res, 404, { error: "Not found" }, cors);
     } catch (err) {
-      return json(res, err.statusCode || 503, { error: err.statusCode ? err.message : "Credential service unavailable" });
+      return json(res, err.statusCode || 503, { error: err.statusCode ? err.message : "Credential service unavailable" }, cors);
     }
   });
 

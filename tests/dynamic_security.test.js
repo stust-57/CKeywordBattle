@@ -47,6 +47,8 @@ test("player and spectator ACLs are restricted to the same room and own write to
   assert.ok(spectator.some(x => x.acltype === "publishClientSend" && x.topic.endsWith("/s_abc/presence")));
   assert.ok(!spectator.some(x => x.topic.endsWith("/s_abc/answer")));
   assert.ok(!player.some(x => x.topic === "ckb/v1/rooms/ROOM12/#"));
+  assert.ok(player.every(x => x.topic.startsWith("ckb/v1/rooms/ROOM12/")), "player ACL must never escape its room");
+  assert.ok(spectator.every(x => x.topic.startsWith("ckb/v1/rooms/ROOM12/")), "spectator ACL must never escape its room");
   assert.ok(player.some(x => x.acltype === "subscribePattern" && x.topic.endsWith("/players/+/presence")));
 });
 

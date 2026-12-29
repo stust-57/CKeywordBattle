@@ -2,7 +2,7 @@
  * C Keyword Battle - Authoritative MQTT Game Service (ckb/v1)
  *
  * Security invariants:
- *  - Credentials come ONLY from environment variables (MQTT_URL, MQTT_USER, MQTT_PASS).
+ *  - Temporary player credentials are issued by Mosquitto Dynamic Security.
  *  - Broker only transports messages; THIS service validates answers, checks
  *    spectator read-only rules, deduplicates answer_id, ignores client timestamps,
  *    and computes authoritative scores and rankings.
@@ -39,6 +39,7 @@ const TICK_MS = 250;
 const MQTT_URL = process.env.MQTT_URL;
 const MQTT_USER = process.env.MQTT_USER || "";
 const MQTT_PASS = process.env.MQTT_PASS || "";
+const BROKER_PROVIDER = String(process.env.BROKER_PROVIDER || "mosquitto-dynsec").toLowerCase();
 const DYNSEC_URL = process.env.DYNSEC_URL || MQTT_URL;
 const DYNSEC_USER = process.env.DYNSEC_USER;
 const DYNSEC_PASS = process.env.DYNSEC_PASS;
@@ -49,13 +50,15 @@ if (!MQTT_URL) {
 }
 
 const rooms = new Map();
+if (BROKER_PROVIDER !== "mosquitto-dynsec") {
+  throw new Error("This W2 build supports only BROKER_PROVIDER=mosquitto-dynsec");
+}
 const credentialManager = createDynamicSecurityManager({
   mqtt, url: DYNSEC_URL, username: DYNSEC_USER, password: DYNSEC_PASS
 });
 
-// W2.5: retained `state`/`scoreboard` outlive this process (mosquitto
-// `persistence true` writes them to disk), so we persist which room ids own
-// retained data. A restarted process loads that set, tombstones each room and
+// W2.5: retained `state`/`scoreboard` outlive this process on the broker,
+// so we persist which room ids own retained data. A restarted process loads that set, tombstones each room and
 // revokes its credentials, then starts clean. Path via CKB_STATE_FILE.
 const STATE_FILE = process.env.CKB_STATE_FILE || "/var/lib/ckb-service/rooms.json";
 const stateRegistry = createRetainedRegistry({
@@ -185,12 +188,16 @@ const client = mqtt.connect(MQTT_URL, {
 });
 
 let brokerConnected = false;
-let dynsecReady = false;
+let credentialManagerReady = false;
 let apiStarted = false;
 let didStartupCleanup = false;
 
 function startCredentialApiWhenReady() {
-  if (!brokerConnected || !dynsecReady || apiStarted) return;
+  if (!brokerConnected || !credentialManagerReady || apiStarted) return;
+  if (!process.env.MQTT_WS_HOST) {
+    console.error("[ckb-api] MQTT_WS_HOST is required; refusing to issue credentials without a broker WebSocket endpoint.");
+    return;
+  }
   apiStarted = true;
   const api = createCredentialApiServer({
     credentialManager,
@@ -198,6 +205,9 @@ function startCredentialApiWhenReady() {
     createRoom: roomId => getOrCreateRoom(roomId, ""),
     startRoom: roomId => startPresenterRoom(client, rooms.get(roomId)),
     webOrigin: process.env.WEB_ORIGIN || "",
+    mqttHost: process.env.MQTT_WS_HOST || "",
+    mqttWsPort: Number(process.env.MQTT_WS_PORT) || 8443,
+    mqttWsTls: String(process.env.MQTT_WS_TLS || "true") !== "false",
     rateLimit: Number(process.env.API_RATE_LIMIT) || 30
   });
   const port = Number(process.env.API_PORT) || 3000;
@@ -210,7 +220,7 @@ function startCredentialApiWhenReady() {
 // retained topics and revoke its credentials, then reset the registry. Runs
 // exactly once; later reconnects are no-ops.
 async function runStartupCleanup() {
-  if (didStartupCleanup || !brokerConnected || !dynsecReady) return;
+  if (didStartupCleanup || !brokerConnected || !credentialManagerReady) return;
   didStartupCleanup = true;
   const staleIds = stateRegistry.load();
   if (staleIds.length > 0) {
@@ -226,7 +236,7 @@ async function runStartupCleanup() {
 }
 
 async function onReady() {
-  if (!brokerConnected || !dynsecReady) return;
+  if (!brokerConnected || !credentialManagerReady) return;
   await runStartupCleanup();
   startCredentialApiWhenReady();
 }
@@ -242,10 +252,10 @@ client.on("connect", () => {
 client.on("error", (err) => console.error("[ckb-service] MQTT error:", err.message));
 
 credentialManager.ready.then(() => {
-  dynsecReady = true;
+  credentialManagerReady = true;
   onReady();
 }).catch(err => {
-  console.error("[ckb-api] Dynamic Security initialization failed:", err.message);
+  console.error("[ckb-api] Credential manager initialization failed:", err.message);
   process.exit(1);
 });
 
