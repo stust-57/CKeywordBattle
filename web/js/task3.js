@@ -108,7 +108,7 @@ CKB.Task3 = (function () {
   });
 
   function credentialApiBase() {
-    const value = String(apiBase || cfg.apiBase || "").trim();
+    const value = String(apiBase || cfg.apiBase || (location.protocol === "https:" ? location.origin : "")).trim();
     if (!value) throw new Error("尚未設定 Credential API 網址。請先部署後端服務，並填入 HTTPS API 網址；MQTT Broker 位址不能代替 Credential API。");
     const parsed = new URL(value);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Credential API 必須使用 HTTPS（本機測試可使用 HTTP）。");
