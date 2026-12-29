@@ -68,7 +68,7 @@ const stateRegistry = createRetainedRegistry({
   logError: (m) => console.error(m)
 });
 
-function validRoomId(s) { return typeof s === "string" && /^[A-Z0-9]{4,12}$/.test(s); }
+function validRoomId(s) { return typeof s === "string" && /^\d{6}$/.test(s); }
 function validPlayerId(s) { return typeof s === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(s); }
 function validNick(s) {
   return typeof s === "string" && s.trim().length >= 1 && Buffer.byteLength(s, "utf8") <= 32 &&
