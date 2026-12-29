@@ -1,3 +1,4 @@
-# Copy to .dev.vars for local development.
-# Do not commit secrets or production credentials.
-# ALLOWED_ORIGIN=https://stust-57.github.io
+# Copy this file to .dev.vars for local development.
+# Generate a unique secret of at least 32 characters.
+TOKEN_SECRET=replace-with-a-random-secret-at-least-32-characters
+ALLOWED_ORIGIN=https://stust-57.github.io

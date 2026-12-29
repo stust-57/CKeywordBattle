@@ -1,24 +1,68 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-describe("Cloudflare Worker scaffold", () => {
-  it("reports a healthy scaffold without claiming multiplayer readiness", async () => {
+describe("Cloudflare Worker room management", () => {
+  it("reports room-management readiness without claiming gameplay readiness", async () => {
     const response = await SELF.fetch("https://ckb.test/api/health");
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       ok: true,
       service: "ckb-game-backend",
-      stage: "scaffold",
+      stage: "room-management",
+      roomCapacity: 8,
+      roomCodeLength: 6,
       multiplayerReady: false
     });
   });
 
-  it("returns 404 for routes not implemented in this stage", async () => {
-    const response = await SELF.fetch("https://ckb.test/api/rooms");
-    expect(response.status).toBe(404);
+  it("rejects cross-origin browser requests", async () => {
+    const response = await SELF.fetch("https://ckb.test/api/health", {
+      headers: { origin: "https://attacker.example" }
+    });
+    expect(response.status).toBe(403);
   });
 
-  it("has a Durable Object namespace binding", () => {
-    expect(env.GAME_ROOMS).toBeDefined();
+  it("enforces the eight-member limit under concurrent joins", async () => {
+    const roomId = "583921";
+    const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(roomId));
+
+    const created = await stub.fetch("https://room.internal/internal/create", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ roomId, displayName: "Host" })
+    });
+    expect(created.status).toBe(201);
+
+    const attempts = await Promise.all(
+      Array.from({ length: 12 }, (_, index) =>
+        stub.fetch("https://room.internal/internal/join", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            displayName: "Player" + index,
+            role: index % 3 === 0 ? "spectator" : "player"
+          })
+        })
+      )
+    );
+
+    expect(attempts.filter((response) => response.status === 201)).toHaveLength(7);
+    expect(attempts.filter((response) => response.status === 409)).toHaveLength(5);
+
+    const snapshot = await stub.fetch("https://room.internal/internal/snapshot", {
+      method: "POST"
+    });
+    const payload = await snapshot.json() as { room: { members: unknown[] } };
+    expect(payload.room.members).toHaveLength(8);
+  });
+
+  it("rejects joins for a room that does not exist", async () => {
+    const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName("000001"));
+    const response = await stub.fetch("https://room.internal/internal/join", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: "Guest", role: "player" })
+    });
+    expect(response.status).toBe(404);
   });
 });
