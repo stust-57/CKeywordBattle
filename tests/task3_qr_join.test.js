@@ -101,17 +101,20 @@ function createHarness() {
   context.window = context;
   vm.createContext(context);
 
-  for (const file of ["web/js/data.js", "web/js/qr.js", "web/js/task3.js"]) {
-    const source = fs.readFileSync(path.join(sourceRoot, file), "utf8");
-    vm.runInContext(source, context, { filename: file });
-  }
+  const dataSource = fs.readFileSync(path.join(sourceRoot, "web/js/data.js"), "utf8");
+  vm.runInContext(dataSource, context, { filename: "web/js/data.js" });
 
-  // data.js installs the production Store, so restore the test Store after
-  // loading scripts; otherwise apiBase from this harness is silently lost.
+  // Task3 captures its initial config when the module loads. Restore the test
+  // Store immediately after data.js, before loading task3.js.
   CKB.Store = {
     getConfig: () => ({ ...config }),
     saveConfig(value) { Object.assign(config, value); return true; }
   };
+
+  for (const file of ["web/js/qr.js", "web/js/task3.js"]) {
+    const source = fs.readFileSync(path.join(sourceRoot, file), "utf8");
+    vm.runInContext(source, context, { filename: file });
+  }
 
   CKB.Task3.render(root);
 
