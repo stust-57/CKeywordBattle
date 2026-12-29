@@ -1,13 +1,11 @@
 "use strict";
 
+const { validRoomId } = require("./room_id");
+
 const crypto = require("node:crypto");
 
 const CONTROL_TOPIC = "$CONTROL/dynamic-security/v1";
 const RESPONSE_TOPIC = "$CONTROL/dynamic-security/v1/response";
-
-function validRoomId(value) {
-  return typeof value === "string" && /^\d{6}$/.test(value);
-}
 
 function validPlayerId(value) {
   return typeof value === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(value);
