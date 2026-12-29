@@ -15,8 +15,8 @@ CKB.Task3 = (function () {
   let apiBase = String(cfg.apiBase || "").trim();
   let roomToken = "";
   let pendingHostToken = "";
-  let mqttState = "offline";
-  let mqttDetail = "";
+  let socketState = "offline";
+  let socketDetail = "";
   let myId = "";
   let answerSeq = 0;
   let remote = null;
@@ -28,10 +28,10 @@ CKB.Task3 = (function () {
   let reconnectDelay = 1000;
   let manualDisconnect = false;
 
-  const mqttClient = CKB.MqttWs.createClient({
+  const gameSocket = CKB.GameWs.createClient({
     onState(st, detail) {
-      mqttState = st;
-      mqttDetail = detail || "";
+      socketState = st;
+      socketDetail = detail || "";
       CKB.setStatus(`WebSocket 狀態：${st}${detail ? "（" + detail + "）" : ""}`);
       if (st === "connected") {
         reconnectDelay = 1000;
@@ -141,7 +141,7 @@ CKB.Task3 = (function () {
     try {
       manualDisconnect = true;
       if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-      mqttClient.disconnect();
+      gameSocket.disconnect();
       manualDisconnect = false;
       CKB.setStatus(create ? "正在建立 Cloudflare 遊戲房間…" : "正在加入 Cloudflare 遊戲房間…");
       const data = await requestTemporaryCredentials(room, role, create);
@@ -164,7 +164,7 @@ CKB.Task3 = (function () {
     const ticketData = await response.json().catch(() => ({}));
     if (!response.ok || !ticketData.ticket) throw new Error(ticketData.error || `無法取得 WebSocket Ticket（${response.status}）`);
     const wsBase = base.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
-    mqttClient.connect({ url: `${wsBase}/ws/${encodeURIComponent(remote.roomId)}?ticket=${encodeURIComponent(ticketData.ticket)}` });
+    gameSocket.connect({ url: `${wsBase}/ws/${encodeURIComponent(remote.roomId)}?ticket=${encodeURIComponent(ticketData.ticket)}` });
   }
 
   function joinRemoteRoom(data) {
@@ -336,7 +336,7 @@ CKB.Task3 = (function () {
     stopTimer();
     manualDisconnect = true;
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-    mqttClient.disconnect();
+    gameSocket.disconnect();
     manualDisconnect = false;
     remote = null;
     roomToken = "";
@@ -476,15 +476,15 @@ CKB.Task3 = (function () {
     let body = "";
     const connBadge = demo
       ? `<span class="tag ok">本機示範：${demo.roomId}</span>`
-      : remote && mqttState === "connected"
+      : remote && socketState === "connected"
         ? `<span class="tag ok">已連遠端：${remote.roomId}</span>`
-        : mqttState === "connected"
+        : socketState === "connected"
           ? `<span class="tag ok">WebSocket 已連線</span>`
-          : mqttState === "connecting" || mqttState === "reconnecting"
-            ? `<span class="tag warn">${mqttState === "connecting" ? "連線中…" : "重連中…"}</span>`
-            : mqttState === "expired"
+          : socketState === "connecting" || socketState === "reconnecting"
+            ? `<span class="tag warn">${socketState === "connecting" ? "連線中…" : "重連中…"}</span>`
+            : socketState === "expired"
               ? `<span class="tag bad">憑證已過期</span>`
-              : mqttState === "error"
+              : socketState === "error"
               ? `<span class="tag bad">連線錯誤</span>`
               : `<span class="tag">離線</span>`;
     if (sub === "home") {
@@ -500,7 +500,7 @@ CKB.Task3 = (function () {
           </div>
           <div class="row mt-12">
             <label>Credential API（必填）：<input class="input" id="t3-api-base" value="${CKB.esc(apiBase)}" placeholder="https://your-api-domain" style="width:260px;"></label>
-            <button class="btn" id="t3-disconnect" ${mqttState === "offline" ? "disabled" : ""}>中斷</button>
+            <button class="btn" id="t3-disconnect" ${socketState === "offline" ? "disabled" : ""}>中斷</button>
           </div>
           <div class="row mt-12">
             <label>房號：<input class="input" id="t3-room" value="${CKB.esc(roomInput)}" inputmode="numeric" maxlength="6" placeholder="6 位數字" style="width:130px;"></label>
@@ -521,7 +521,7 @@ CKB.Task3 = (function () {
             <button class="btn" id="t3-demo-spec">本機示範（觀戰模式）</button>
           </div>
           <p class="muted mt-12" style="font-size:13px;">
-            ${mqttDetail ? `訊息：${CKB.esc(mqttDetail)} ｜ ` : ""}使用 Cloudflare Worker + Durable Objects 原生 WebSocket；瀏覽器以一次性 Ticket 換取連線，分數由伺服器計算。
+            ${socketDetail ? `訊息：${CKB.esc(socketDetail)} ｜ ` : ""}使用 Cloudflare Worker + Durable Objects 原生 WebSocket；瀏覽器以一次性 Ticket 換取連線，分數由伺服器計算。
           </p>
         </div>`;
     } else if (sub === "lobby") {
@@ -803,7 +803,7 @@ CKB.Task3 = (function () {
       const word = CKB.KEYWORDS[oid]?.word || "";
       remote.answered = true;
       remote.feedback = "已送出答案，等待遠端權威遊戲服務計分…";
-      mqttClient.send({
+      gameSocket.send({
         type: "answer",
         roundId: remote.q.round_id,
         answerId: `answer_${Date.now()}_${++answerSeq}`,
