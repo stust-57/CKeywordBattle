@@ -269,6 +269,81 @@ describe("Cloudflare Worker authoritative room and game core", () => {
     expect(replay.status).toBe(401);
   });
 
+  it("accepts WebSocket answers from players and keeps spectators read-only", async () => {
+    const host = await createHost();
+    const { data: player } = await joinMember(host.roomId, "SocketPlayer");
+    const { data: spectator } = await joinMember(host.roomId, "SocketViewer", "spectator");
+
+    const started = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/start", {
+      method: "POST",
+      headers: { authorization: "Bearer " + host.token }
+    });
+    expect(started.status).toBe(200);
+    const stub = roomNamespace.get(roomNamespace.idFromName(host.roomId));
+    await runDurableObjectAlarm(stub);
+    const playing = await getSnapshot(host.roomId);
+    const selectedWord = KEYWORDS[playing.room.currentQuestion!.options[0]];
+
+    const connect = async (token: string) => {
+      const ticketResponse = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/ws-ticket", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token }
+      });
+      const ticket = await ticketResponse.json() as { ticket: string };
+      const response = await workerFetch(
+        "https://ckb.test/ws/" + host.roomId + "?ticket=" + encodeURIComponent(ticket.ticket),
+        { headers: { origin: "https://stust-57.github.io", upgrade: "websocket" } }
+      );
+      expect(response.status).toBe(101);
+      const socket = (response as Response & { webSocket?: WebSocket }).webSocket!;
+      socket.accept();
+      return socket;
+    };
+
+    const spectatorSocket = await connect(spectator.token);
+    const playerSocket = await connect(player.token);
+
+    const spectatorError = new Promise<Record<string, unknown>>((resolve) => {
+      const listener = (event: MessageEvent) => {
+        const message = JSON.parse(String(event.data)) as Record<string, unknown>;
+        if (message.type === "error") {
+          spectatorSocket.removeEventListener("message", listener);
+          resolve(message);
+        }
+      };
+      spectatorSocket.addEventListener("message", listener);
+    });
+    spectatorSocket.send(JSON.stringify({
+      type: "answer",
+      roundId: playing.room.roundId,
+      answerId: "spectator_ws_answer",
+      answer: selectedWord
+    }));
+    await expect(spectatorError).resolves.toMatchObject({
+      error: "READ_ONLY_OR_UNSUPPORTED"
+    });
+
+    const answerResult = new Promise<Record<string, unknown>>((resolve) => {
+      const listener = (event: MessageEvent) => {
+        const message = JSON.parse(String(event.data)) as Record<string, unknown>;
+        if (message.type === "answer_result") {
+          playerSocket.removeEventListener("message", listener);
+          resolve(message);
+        }
+      };
+      playerSocket.addEventListener("message", listener);
+    });
+    playerSocket.send(JSON.stringify({
+      type: "answer",
+      roundId: playing.room.roundId,
+      answerId: "player_ws_answer",
+      answer: selectedWord
+    }));
+    await expect(answerResult).resolves.toMatchObject({ accepted: true });
+    spectatorSocket.close(1000, "test complete");
+    playerSocket.close(1000, "test complete");
+  });
+
   it("rejects WebSocket ticket requests without a valid room token", async () => {
     const host = await createHost();
     const response = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/ws-ticket", {
