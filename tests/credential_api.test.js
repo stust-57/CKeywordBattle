@@ -86,7 +86,7 @@ test("join endpoint rejects unknown rooms and non-six-digit codes", async () => 
   });
 });
 
-test("room rejects a ninth player while allowing spectators", async () => {
+test("room rejects a ninth member, including spectators", async () => {
   const players = new Map();
   for (let i = 0; i < 8; i++) players.set(`p${i}`, { role: 0, online: true });
   const rooms = new Map([["583921", { roomId: "583921", phase: 0, players }]]);
@@ -96,7 +96,7 @@ test("room rejects a ninth player while allowing spectators", async () => {
     assert.equal(denied.status, 409);
     assert.match((await denied.json()).error, /最多 8/);
     const spectator = await fetch(base + "/api/rooms/583921/join", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ role: "spectator" }) });
-    assert.equal(spectator.status, 200);
+    assert.equal(spectator.status, 409);
   });
 });
 
