@@ -126,7 +126,7 @@ test("QR join with broker metadata fetches temporary credentials, connects, then
   const h = createHarness();
   await h.clickQrJoin("https://example.test/#join?room=ABCD12&role=player&host=broker.example.test&port=8083");
 
-  assert.equal(h.connectCalls.length, 1, "should initiate a Broker connection");
+  assert.equal(h.connectCalls.length, 1, "should initiate a Broker connection; statuses: " + h.statuses.join(" | "));
   assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8443/mqtt");
   assert.equal(h.connectCalls[0].username, "ckb_temp");
   assert.equal(h.connectCalls[0].expiresAt, 1800000000000, "credential expiry must reach the MQTT client (W2.4)");
@@ -148,7 +148,7 @@ test("remote room creation requests host credentials before MQTT connection", as
   const h = createHarness();
   await h.clickCreateRemote();
   assert.ok(h.fetchCalls[0].url.endsWith("/api/rooms"));
-  assert.equal(h.connectCalls.length, 1);
+  assert.equal(h.connectCalls.length, 1, "remote join should connect; statuses: " + h.statuses.join(" | "));
   assert.equal(h.connectCalls[0].username, "ckb_temp");
   assert.equal(h.timers.length, 0);
   h.mqttConnected();
