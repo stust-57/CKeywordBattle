@@ -75,7 +75,7 @@ function createHarness() {
       fetchCalls.push({ url, options });
       const tail = String(url).split("/api/rooms/")[1] || "";
       const match = tail.endsWith("/join") ? tail.slice(0, -5) : null;
-      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match || "NEWROOM88", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123" }, expiresAt: 1800000000000 }; } };
+      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match || "NEWROOM88", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123", host: "broker.example.test", port: 8443, tls: true }, expiresAt: 1800000000000 }; } };
     },
     document: { getElementById: element },
     URLSearchParams,
@@ -127,10 +127,10 @@ test("QR join with broker metadata fetches temporary credentials, connects, then
   await h.clickQrJoin("https://example.test/#join?room=ABCD12&role=player&host=broker.example.test&port=8083");
 
   assert.equal(h.connectCalls.length, 1, "should initiate a Broker connection");
-  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8083/mqtt");
+  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8443/mqtt");
   assert.equal(h.connectCalls[0].username, "ckb_temp");
   assert.equal(h.connectCalls[0].expiresAt, 1800000000000, "credential expiry must reach the MQTT client (W2.4)");
-  assert.equal(h.fetchCalls[0].url, "https://broker.example.test/api/rooms/ABCD12/join");
+  assert.equal(h.fetchCalls[0].url, "https://api.example.test/api/rooms/ABCD12/join", "Credential API origin must be independent of MQTT Broker host");
   assert.equal(h.timers.length, 0, "must not start the local demo timer");
 
   h.mqttConnected();
@@ -169,7 +169,7 @@ test("hash deep link with Broker metadata follows the remote join path", async (
   await h.CKB.Task3.handleHashJoin("#join?room=HASH77&role=player&host=broker.example.test&port=8083");
 
   assert.equal(h.connectCalls.length, 1);
-  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8083/mqtt");
+  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8443/mqtt");
   assert.equal(h.timers.length, 0);
   h.mqttConnected();
   assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/HASH77/state"));
