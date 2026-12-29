@@ -261,7 +261,7 @@ credentialManager.ready.then(() => {
 
 client.on("message", (topic, buf) => {
   if (buf.length === 0 || buf.length > MAX_PAYLOAD) return;
-  const m = topic.match(/^ckb\/v1\/rooms\/(\\d{6})\/players\/([A-Za-z0-9_-]{1,24})\/(presence|answer)$/);
+  const m = topic.match(/^ckb\/v1\/rooms\/(\d{6})\/players\/([A-Za-z0-9_-]{1,24})\/(presence|answer)$/);
   if (!m) return;
   const [, roomId, topicPlayerId, kind] = m;
 
