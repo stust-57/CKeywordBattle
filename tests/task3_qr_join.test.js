@@ -75,7 +75,7 @@ function createHarness() {
       fetchCalls.push({ url, options });
       const tail = String(url).split("/api/rooms/")[1] || "";
       const match = tail.endsWith("/join") ? tail.slice(0, -5) : null;
-      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match || "NEWROOM88", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123", host: "broker.example.test", port: 8443, tls: true }, expiresAt: 1800000000000 }; } };
+      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match || "NEW583921", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123", host: "broker.example.test", port: 8443, tls: true }, expiresAt: 1800000000000 }; } };
     },
     document: { getElementById: element },
     URLSearchParams,
@@ -126,24 +126,24 @@ function createHarness() {
 
 test("QR join with broker metadata fetches temporary credentials, connects, then joins", async () => {
   const h = createHarness();
-  await h.clickQrJoin("https://example.test/#join?room=ABCD12&role=player&host=broker.example.test&port=8083");
+  await h.clickQrJoin("https://example.test/#join?room=583921&role=player&host=broker.example.test&port=8083");
 
   assert.equal(h.connectCalls.length, 1, "should initiate a Broker connection; statuses: " + h.statuses.join(" | "));
   assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8443/mqtt");
   assert.equal(h.connectCalls[0].username, "ckb_temp");
   assert.equal(h.connectCalls[0].expiresAt, 1800000000000, "credential expiry must reach the MQTT client (W2.4)");
-  assert.equal(h.fetchCalls[0].url, "https://api.example.test/api/rooms/ABCD12/join", "Credential API origin must be independent of MQTT Broker host");
+  assert.equal(h.fetchCalls[0].url, "https://api.example.test/api/rooms/583921/join", "Credential API origin must be independent of MQTT Broker host");
   assert.equal(h.timers.length, 0, "must not start the local demo timer");
 
   h.mqttConnected();
-  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/ABCD12/state"));
+  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/583921/state"));
   assert.ok(h.publishCalls.some(x =>
-    x.topic.startsWith("ckb/v1/rooms/ABCD12/players/") &&
+    x.topic.startsWith("ckb/v1/rooms/583921/players/") &&
     x.topic.endsWith("/presence") &&
     JSON.parse(x.payload).online === true
   ), "should announce presence in the parsed remote room");
   assert.ok(h.statuses.some(x => x.includes("connected")));
-  assert.ok(!h.statuses.some(x => x.includes("示範房間 ABCD12")));
+  assert.ok(!h.statuses.some(x => x.includes("示範房間 583921")));
 });
 
 test("remote room creation requests host credentials before MQTT connection", async () => {
@@ -154,27 +154,27 @@ test("remote room creation requests host credentials before MQTT connection", as
   assert.equal(h.connectCalls[0].username, "ckb_temp");
   assert.equal(h.timers.length, 0);
   h.mqttConnected();
-  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/NEWROOM88/state"));
+  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/NEW583921/state"));
 });
 
 test("legacy room-only links never silently enter local demo mode", async () => {
   const h = createHarness();
-  await h.clickQrJoin("https://example.test/#join?room=ROOM88&role=spectator");
+  await h.clickQrJoin("https://example.test/#join?room=583921&role=spectator");
 
   assert.equal(h.connectCalls.length, 0, "legacy link has no Broker metadata");
   assert.equal(h.timers.length, 0, "must not start demo for a remote-room link");
-  assert.ok(!h.statuses.some(x => x.includes("示範房間 ROOM88")));
+  assert.ok(!h.statuses.some(x => x.includes("示範房間 583921")));
 });
 
 test("hash deep link with Broker metadata follows the remote join path", async () => {
   const h = createHarness();
-  await h.CKB.Task3.handleHashJoin("#join?room=HASH77&role=player&host=broker.example.test&port=8083");
+  await h.CKB.Task3.handleHashJoin("#join?room=583922&role=player&host=broker.example.test&port=8083");
 
   assert.equal(h.connectCalls.length, 1);
   assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8443/mqtt");
   assert.equal(h.timers.length, 0);
   h.mqttConnected();
-  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/HASH77/state"));
+  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/583922/state"));
 });
 
 test("explicit local demo button continues to start the demo mode", () => {
@@ -188,8 +188,8 @@ test("explicit local demo button continues to start the demo mode", () => {
 
 test("shareable web join URL includes Broker host and WebSocket port", () => {
   const h = createHarness();
-  const url = h.CKB.QR.buildWebJoinUrl("ROOM99", "spectator", "broker.example.test", 8083);
-  assert.match(url, /room=ROOM99/);
+  const url = h.CKB.QR.buildWebJoinUrl("583923", "spectator", "broker.example.test", 8083);
+  assert.match(url, /room=583923/);
   assert.match(url, /role=spectator/);
   assert.match(url, /host=broker\.example\.test/);
   assert.match(url, /port=8083/);
@@ -198,7 +198,7 @@ test("shareable web join URL includes Broker host and WebSocket port", () => {
 test("shareable web join URL never publishes a loopback Broker address", () => {
   const h = createHarness();
   for (const host of ["localhost", "127.0.0.1", "127.1.2.3", "::1"]) {
-    const url = h.CKB.QR.buildWebJoinUrl("ROOM99", "player", host, 8083);
+    const url = h.CKB.QR.buildWebJoinUrl("583923", "player", host, 8083);
     assert.doesNotMatch(url, /host=/, host + " must not be embedded in a remote QR link");
     assert.doesNotMatch(url, /port=/);
   }
@@ -234,7 +234,7 @@ test("hash create link updates Broker config, requests host credentials, and con
 
 test("lobby nickname input updates presence when not ready and disables when ready", async () => {
   const h = createHarness();
-  await h.clickCreateRemote();
+  await h.clickQrJoin("https://example.test/#join?room=583921&role=player&host=broker.example.test&port=8083");
   h.mqttConnected();
 
   assert.match(h.root.innerHTML, /id="t3-lobby-nick"/);
@@ -257,10 +257,10 @@ test("Wayground host presenter mode renders lobby players, triggers start API, a
   assert.equal(JSON.parse(h.fetchCalls[0].options.body).role, "host");
   h.mqttConnected();
 
-  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/NEWROOM88/players/+/presence"));
+  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/NEW583921/players/+/presence"));
   assert.match(h.root.innerHTML, /id="t3-host-start"/);
 
   const onMsg = h.connectCalls.length ? null : null;
   // Simulate player joining via presence and scoreboard/state updates
-  assert.match(h.root.innerHTML, /NEWROOM88/);
+  assert.match(h.root.innerHTML, /NEW583921/);
 });
