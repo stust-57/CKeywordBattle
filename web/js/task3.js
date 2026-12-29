@@ -216,7 +216,7 @@ CKB.Task3 = (function () {
       return alert("尚未連線至 MQTT Broker。請先點擊「連線 Broker」，或使用「本機示範模式」。");
     }
     const code = roomInput.trim().toUpperCase();
-    if (!/^[A-Z0-9]{4,12}$/.test(code)) return alert("房間碼需為 4–12 碼英數大寫。");
+    if (!/^\\d{6}$/.test(code)) return alert("房號必須是 6 位數字。");
     stopTimer();
     demo = null;
     remote = {
@@ -440,7 +440,7 @@ CKB.Task3 = (function () {
       cfg.brokerPort = parsed.port;
       CKB.Store.saveConfig(cfg);
     }
-    return prepareAndJoinRemoteRoom("", "player", true);
+    return prepareAndJoinRemoteRoom("", "host", true);
   }
 
   function applyJoinParsed(parsed) {
@@ -470,10 +470,10 @@ CKB.Task3 = (function () {
     const canCam = "BarcodeDetector" in window && navigator.mediaDevices?.getUserMedia;
     CKB.openModal("透過 QR 碼／連結加入房間", `
       <p class="muted" style="font-size:13px;margin-top:0;">
-        支援掃碼槍輸入、貼上 <code>ckb://join?...</code>／網頁連結，或直接輸入 4–12 碼房間碼。
+        支援掃碼槍輸入、貼上 <code>ckb://join?...</code>／網頁連結，或直接輸入 6 位數字房號。
       </p>
       <div class="row">
-        <input class="input" id="qr-join-input" placeholder="貼上 QR 連結或房間碼（如 RM1001）" style="flex:1;">
+        <input class="input" id="qr-join-input" placeholder="貼上 QR 連結或輸入房號（如 583921）" style="flex:1;">
         <button class="btn btn-primary" id="qr-join-go">加入</button>
       </div>
       <div class="row mt-12">
@@ -488,7 +488,7 @@ CKB.Task3 = (function () {
     const input = document.getElementById("qr-join-input");
     document.getElementById("qr-join-go").onclick = () => {
       const p = CKB.QR.parseJoinText(input.value);
-      if (!p) return alert("格式不正確，請輸入有效的 QR 連結或 4–12 碼英數房間碼。");
+      if (!p) return alert("格式不正確，請輸入有效的 QR 連結或 6 位數字房號。");
       return applyJoinParsed(p);
     };
     document.getElementById("qr-join-paste").onclick = async () => {
@@ -569,7 +569,7 @@ CKB.Task3 = (function () {
             <button class="btn" id="t3-disconnect" ${mqttState === "offline" ? "disabled" : ""}>中斷</button>
           </div>
           <div class="row mt-12">
-            <label>房間碼：<input class="input" id="t3-room" value="${CKB.esc(roomInput)}" style="width:130px;text-transform:uppercase;"></label>
+            <label>房號：<input class="input" id="t3-room" value="${CKB.esc(roomInput)}" inputmode="numeric" maxlength="6" placeholder="6 位數字" style="width:130px;"></label>
             <label>身分：
               <select id="t3-role">
                 <option value="player" ${roleInput === "player" ? "selected" : ""}>參賽玩家</option>
@@ -809,7 +809,7 @@ CKB.Task3 = (function () {
     const port = el.querySelector("#t3-port");
     if (port) port.onchange = () => { cfg.brokerPort = Number(port.value) || 1883; CKB.Store.saveConfig(cfg); };
     const room = el.querySelector("#t3-room");
-    if (room) room.onchange = () => { roomInput = room.value.trim().toUpperCase() || "RM1001"; };
+    if (room) room.onchange = () => { roomInput = room.value.trim() || ""; };
     const role = el.querySelector("#t3-role");
     if (role) role.onchange = () => { roleInput = role.value; };
 
@@ -822,7 +822,7 @@ CKB.Task3 = (function () {
     const api = el.querySelector("#t3-api-base");
     if (api) api.onchange = () => { apiBase = api.value.trim(); cfg.apiBase = apiBase; CKB.Store.saveConfig(cfg); };
     const cr = el.querySelector("#t3-create-remote");
-    if (cr) cr.onclick = () => prepareAndJoinRemoteRoom("", "player", true);
+    if (cr) cr.onclick = () => prepareAndJoinRemoteRoom("", "host", true);
     const hr = el.querySelector("#t3-host-remote");
     if (hr) hr.onclick = () => prepareAndJoinRemoteRoom("", "host", true);
     const dc = el.querySelector("#t3-disconnect");
