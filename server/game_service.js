@@ -276,12 +276,14 @@ client.on("message", (topic, buf) => {
     const r = getOrCreateRoom(roomId, role === 0 ? topicPlayerId : "");
     if (!r.hostId && role === 0 && msg.online) r.hostId = topicPlayerId;
     if (!msg.online) {
+      if (r.joinReservations instanceof Set) r.joinReservations.delete(topicPlayerId);
       r.players.delete(topicPlayerId);
       if (r.hostId === topicPlayerId) {
         const nextHost = Array.from(r.players.values()).find((p) => p.role === 0);
         r.hostId = nextHost ? nextHost.playerId : "";
       }
     } else {
+      if (r.joinReservations instanceof Set) r.joinReservations.delete(topicPlayerId);
       const prev = r.players.get(topicPlayerId) || { score: 0, correct: 0, streak: 0, answered: false };
       r.players.set(topicPlayerId, {
         ...prev,
