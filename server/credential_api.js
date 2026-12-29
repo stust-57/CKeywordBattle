@@ -204,7 +204,7 @@ function createCredentialApiServer({
 
         const playerId = `p_${randomCode(12)}`;
         if (!reserveMemberSlot(room, playerId, maxPlayers))
-          return json(res, 409, { error: "房間已滿，最多 8 位玩家" }, cors);
+          return json(res, 409, { error: "房間已滿，最多 8 位成員" }, cors);
         try {
           const issued = await issueForRoom(roomId, role, playerId);
           return json(res, 200, issued, cors);
