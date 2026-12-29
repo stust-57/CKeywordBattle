@@ -106,6 +106,13 @@ function createHarness() {
     vm.runInContext(source, context, { filename: file });
   }
 
+  // data.js installs the production Store, so restore the test Store after
+  // loading scripts; otherwise apiBase from this harness is silently lost.
+  CKB.Store = {
+    getConfig: () => ({ ...config }),
+    saveConfig(value) { Object.assign(config, value); return true; }
+  };
+
   CKB.Task3.render(root);
 
   return {
