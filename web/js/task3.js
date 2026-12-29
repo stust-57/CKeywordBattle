@@ -353,7 +353,7 @@ CKB.Task3 = (function () {
   function openQrShowModal() {
     const code = demo ? demo.roomId : roomInput;
     const ckbUri = CKB.QR.buildJoinUri(location.hostname, Number(location.port) || 443, code, "player");
-    const webUrl = CKB.QR.buildWebJoinUrl(code, "player");
+    const webUrl = CKB.QR.buildWebJoinUrl(code, "player", apiBase);
     CKB.openModal(`房間 ${code} QR 碼`, `
       <div class="qr-wrap">
         <canvas class="qr-canvas" id="qr-show-canvas"></canvas>
@@ -375,7 +375,7 @@ CKB.Task3 = (function () {
   }
 
   function openCreateQrModal() {
-    const createUrl = CKB.QR.buildWebCreateUrl();
+    const createUrl = CKB.QR.buildWebCreateUrl(apiBase);
     CKB.openModal("一掃即開房 QR 碼", `
       <div class="qr-wrap">
         <canvas class="qr-canvas" id="qr-create-canvas"></canvas>
@@ -394,12 +394,22 @@ CKB.Task3 = (function () {
   function handleHashCreate(hash) {
     const parsed = CKB.QR.parseCreateText(hash);
     if (!parsed) return;
+    if (parsed.apiBase) {
+      apiBase = parsed.apiBase;
+      cfg.apiBase = apiBase;
+      CKB.Store.saveConfig(cfg);
+    }
     return prepareAndJoinRemoteRoom("", "host", true);
   }
 
   function applyJoinParsed(parsed) {
     roomInput = parsed.room;
     roleInput = parsed.role;
+    if (parsed.apiBase) {
+      apiBase = parsed.apiBase;
+      cfg.apiBase = apiBase;
+      CKB.Store.saveConfig(cfg);
+    }
     CKB.closeModal();
 
     return prepareAndJoinRemoteRoom(roomInput, roleInput, false);
@@ -530,7 +540,7 @@ CKB.Task3 = (function () {
     } else if (sub === "lobby") {
       if (remote && remote.myRole === "host") {
         const players = Array.from(remote.players.values());
-        const joinUrl = CKB.QR.buildWebJoinUrl(remote.roomId, "player");
+        const joinUrl = CKB.QR.buildWebJoinUrl(remote.roomId, "player", apiBase);
         body = `
           <div class="wg-lobby">
             <div class="panel wg-join-card">
