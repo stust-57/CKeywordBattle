@@ -21,7 +21,7 @@ const ckb = {
   },
   setStatus: () => {},
   esc: (value) => String(value),
-  QR: {},
+  QR: { buildWebJoinUrl: (room, role) => `https://pages.example.test/#join?room=${room}&role=${role}` },
   KEYWORDS: [],
   makeChoiceQuestion: () => ({})
 };
