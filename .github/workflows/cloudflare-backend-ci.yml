@@ -30,3 +30,9 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm test
+      - name: Browser JavaScript syntax checks
+        working-directory: .
+        run: |
+          for file in web/js/*.js; do
+            node --check "$file"
+          done
