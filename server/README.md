@@ -50,7 +50,7 @@ mosquitto_passwd -c C:\ProgramData\mosquitto\passwd ckb_service
 依提示輸入服務端密碼。確認 `C:\ProgramData\mosquitto\acl.conf` 保留：
 - `ckb_service` 對 `ckb/v1/rooms/#` 的 read/write。
 - `ckb_dynsec_admin` 對 Dynamic Security 控制與回應 Topic 的權限。
-- 靜態 ACL 不得授予任何玩家 `/answer` 發布權；答案權限只由 Dynamic Security 的玩家角色簽發。
+- 靜態 ACL 不得包含玩家用的全域 `pattern read`／`pattern write` 規則，否則會繞過房間隔離；玩家／觀戰者的所有房間權限只由 Dynamic Security 的單房間角色簽發。
 
 啟動 Broker（先以互動模式觀察日誌）：
 
