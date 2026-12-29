@@ -136,7 +136,9 @@ function createCredentialApiServer({
       if (match) {
         const roomId = match[1];
         if (!rooms.has(roomId)) return json(res, 404, { error: "Room not found" }, cors);
-        const role = body.role === "spectator" ? "spectator" : "player";
+        const role = body.role || "player";
+        if (role !== "player" && role !== "spectator")
+          return json(res, 400, { error: "role must be player or spectator" }, cors);
         const issued = await issueForRoom(roomId, role);
         return json(res, 200, issued, cors);
       }
