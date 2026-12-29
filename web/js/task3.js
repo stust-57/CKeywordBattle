@@ -83,7 +83,10 @@ CKB.Task3 = (function () {
       if (manualDisconnect || !roomToken || !remote || remote.phase === "FINISHED" || reconnectTimer) return;
       const delay = reconnectDelay;
       reconnectDelay = Math.min(10000, reconnectDelay * 2);
+      socketState = "reconnecting";
+      socketDetail = `${Math.ceil(delay / 1000)} 秒後重新連線`;
       CKB.setStatus(`WebSocket 中斷，${Math.ceil(delay / 1000)} 秒後重新連線…`);
+      if (elRef) render(elRef);
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
         connectRemoteSocket().catch((error) => CKB.setStatus("WebSocket 重新連線失敗：" + error.message));
@@ -562,7 +565,6 @@ CKB.Task3 = (function () {
               <button class="btn btn-sm" id="t3-show-qr">顯示房間 QR 碼</button>
             </div>
             <p class="muted mt-12">已透過原生 WebSocket 同步房間狀態；房主可在玩家加入後開始比賽。</p>
-            ${remote.myRole === "player" ? `<div class="row mt-12"><label>玩家名稱：<input class="input" id="t3-lobby-nick" value="${CKB.esc(cfg.nickname)}" maxlength="24" ${remote.phase !== "LOBBY" ? "disabled" : ""} style="width:180px;"></label></div>` : ""}
             <div class="row mt-16">
               ${remote.myRole === "player" ? `<span class="tag ok">已加入房間</span>` : `<span class="tag warn">觀戰模式（唯讀）</span>`}
               <button class="btn btn-danger" id="t3-leave">離開房間</button>
@@ -795,8 +797,6 @@ CKB.Task3 = (function () {
         if (me && !me.ready) { me.nick = nextNick; render(el); }
       }
     };
-    const rr = el.querySelector("#t3-remote-ready");
-
     el.querySelectorAll("[data-t3ropt]").forEach((b) => b.onclick = () => {
       if (!remote || remote.answered || !remote.q || remote.myRole === "spectator") return;
       const oid = remote.q.options[Number(b.dataset.t3ropt)];
