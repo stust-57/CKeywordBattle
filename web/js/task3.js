@@ -92,7 +92,7 @@ CKB.Task3 = (function () {
   });
 
   function credentialApiBase() {
-    const value = String(apiBase || cfg.apiBase || (location.protocol === "https:" ? location.origin : "")).trim();
+    const value = String(apiBase || cfg.apiBase || "").trim();
     if (!value) throw new Error("尚未設定 Credential API 網址。請先部署後端服務，並填入 HTTPS API 網址；遊戲 API 網址不能代替 Credential API。");
     const parsed = new URL(value);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Credential API 必須使用 HTTPS（本機測試可使用 HTTP）。");
@@ -166,9 +166,6 @@ CKB.Task3 = (function () {
     const wsBase = base.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
     mqttClient.connect({ url: `${wsBase}/ws/${encodeURIComponent(remote.roomId)}?ticket=${encodeURIComponent(ticketData.ticket)}` });
   }
-
-  function subscribeAndAnnounce() {}
-  function publishPresence() {}
 
   function joinRemoteRoom(data) {
     const code = String((data && data.roomId) || roomInput).trim();
@@ -358,7 +355,6 @@ CKB.Task3 = (function () {
       <div class="qr-wrap">
         <canvas class="qr-canvas" id="qr-show-canvas"></canvas>
         <div class="muted" style="font-size:12px;word-break:break-all;text-align:center;">${CKB.esc(webUrl)}</div>
-        ${/^(localhost|127(?:[.][0-9]{1,3}){3})(?:$|:)/i.test(String(cfg.brokerHost || "")) ? '<p class="muted" style="font-size:12px;">目前 WebSocket 是本機位址，其他裝置無法透過此 QR 連線。請先設定公開網域與 WSS 連接埠，再分享 QR 碼。</p>' : ""}
         <div class="row">
           <button class="btn btn-primary btn-sm" id="qr-copy-web">複製網頁加入連結</button>
           <button class="btn btn-sm" id="qr-copy-ckb">複製桌機 ckb:// 連結</button>
@@ -381,7 +377,6 @@ CKB.Task3 = (function () {
       <div class="qr-wrap">
         <canvas class="qr-canvas" id="qr-create-canvas"></canvas>
         <div class="muted" style="font-size:12px;word-break:break-all;text-align:center;">${CKB.esc(createUrl)}</div>
-        ${/^(localhost|127(?:[.][0-9]{1,3}){3})(?:$|:)/i.test(String(cfg.brokerHost || "")) ? '<p class="muted" style="font-size:12px;">目前 Broker 是本機位址，其他裝置無法透過此 QR 連線。請先設定公開網域與 WSS 連接埠，再分享 QR 碼。</p>' : ""}
         <div class="row">
           <button class="btn btn-primary btn-sm" id="qr-copy-create">複製開房連結</button>
         </div>
@@ -639,7 +634,7 @@ CKB.Task3 = (function () {
             </div>`;
         }
       } else if (remote) {
-        const kw = remote.q ? CKB.KEYWORDS[remote.q.keyword_id] : null;
+        const kw = remote.q ? { meaning: remote.q.prompt } : null;
         const canAns = remote.phase === "PLAYING" && remote.myRole === "player" && !remote.answered && kw;
         const rBoard = remote.board.map((p) => ({ id: p.player_id, nick: p.nickname, score: p.score, correct: p.correct }));
         body = `
