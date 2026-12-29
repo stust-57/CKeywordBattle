@@ -102,9 +102,17 @@ async function hashTicket(ticket: string): Promise<string> {
 }
 
 function publicSnapshot(room: RoomMetadata) {
-  const { correctAnswer: _correctAnswer, seenAnswers: _seenAnswers, ...safeRoom } = room;
+  const {
+    correctAnswer: _correctAnswer,
+    seenAnswers: _seenAnswers,
+    currentQuestion,
+    ...safeRoom
+  } = room;
   return {
-    room: safeRoom,
+    room: {
+      ...safeRoom,
+      currentQuestion: currentQuestion ? { options: currentQuestion.options } : undefined
+    },
     scoreboard: buildRanking(room.members.filter((member) => member.role === "player"))
   };
 }
@@ -294,8 +302,8 @@ export class GameRoom extends DurableObject<GameRoomEnv> {
       member.correct += scored.correctDelta;
       member.streak = scored.nextStreak;
 
-      const activePlayers = room.members.filter((item) => item.role === "player");
-      const allAnswered = activePlayers.length > 0 && activePlayers.every((item) => item.answered);
+      const onlinePlayers = room.members.filter((item) => item.role === "player" && item.online);
+      const allAnswered = onlinePlayers.length > 0 && onlinePlayers.every((item) => item.answered);
       if (allAnswered) {
         room.phase = "ROUND_END";
         room.phaseEndsAt = now + ROUND_END_MS;
@@ -374,11 +382,17 @@ export class GameRoom extends DurableObject<GameRoomEnv> {
     const ticket = randomTicket();
     const hash = await hashTicket(ticket);
     const expiresAt = Date.now() + 30_000;
-    await this.ctx.storage.put("ticket:" + hash, {
-      playerId: member.playerId,
-      role: member.role,
-      expiresAt
-    } satisfies TicketRecord);
+    await this.ctx.storage.transaction(async (txn) => {
+      const playerTicketKey = "ticket-player:" + member.playerId;
+      const previousHash = await txn.get<string>(playerTicketKey);
+      if (previousHash) await txn.delete("ticket:" + previousHash);
+      await txn.put("ticket:" + hash, {
+        playerId: member.playerId,
+        role: member.role,
+        expiresAt
+      } satisfies TicketRecord);
+      await txn.put(playerTicketKey, hash);
+    });
     return json({ ticket, expiresIn: 30 });
   }
 
@@ -389,6 +403,10 @@ export class GameRoom extends DurableObject<GameRoomEnv> {
       const record = await txn.get<TicketRecord>(key);
       if (!record) return null;
       await txn.delete(key);
+      const playerTicketKey = "ticket-player:" + record.playerId;
+      if (await txn.get<string>(playerTicketKey) === key.slice("ticket:".length)) {
+        await txn.delete(playerTicketKey);
+      }
       if (record.expiresAt <= Date.now()) return null;
       const room = await txn.get<RoomMetadata>("metadata");
       if (!room || room.phase === "FINISHED") return null;
