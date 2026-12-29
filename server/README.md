@@ -164,3 +164,32 @@ Mock 測試通過不等於已完成你這台 Windows 電腦的真實 Broker 驗�
 ## 9. 安全限制與公開部署
 
 此 Windows LAN 設定使用未加密的 `mqtt://`、`ws://` 與 HTTP，只適用於可信任的私人網路。若日後要讓 GitHub Pages 或外部網路玩家加入，必須另行部署 HTTPS Credential API、MQTTS/WSS TLS 憑證、公開 DNS／可達主機與防火牆安全策略；不能直接沿用本 LAN 設定公開上網。
+
+
+## 10. 一鍵啟動 Windows 區域網路伺服器（W2 LAN）
+
+完成 Mosquitto 2.x（含 Dynamic Security DLL）與 Node.js 安裝後，從 Repository 根目錄雙擊：
+
+```text
+server\\start-lan.cmd
+```
+
+或在 PowerShell 執行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\\server\\start-lan.ps1
+```
+
+啟動器會檢查 Node.js、Mosquitto 執行檔、Dynamic Security DLL 與連接埠；將 Windows Broker 設定與 ACL 複製到 `C:\\ProgramData\\mosquitto`；首次執行時互動初始化 Dynamic Security 管理帳號與 Game Service 帳號；自動偵測 LAN IPv4，啟動 Mosquitto、靜態 Web 服務及權威 Game Service。帳密由 PowerShell 安全提示讀取，不寫入 Repository。
+
+啟動後，Windows 與同一 Wi-Fi 的 Android／iPhone 使用：
+
+- 網站：`http://<Windows-LAN-IP>:8080`
+- Credential API：`http://<Windows-LAN-IP>:3000`
+- MQTT WebSocket：`ws://<Windows-LAN-IP>:8083`
+
+在任務 3 設定 Credential API Base、Broker Host、WebSocket Port（8083）並關閉 TLS。建立房間後分享 QR Code，其他手機掃描加入。此版本的 Web、API 與 Broker 必須位於同一台 Windows 主機；主機休眠或關機時房間服務會中斷。
+
+> **防火牆提醒：** 首次使用請將 Windows 網路設定為「私人網路」，並僅允許私人網路中的 TCP 8080、3000、8083（若使用本機 Game Service，1883 僅需本機連線）。不要設定路由器 WAN Port Forwarding。LAN 版使用未加密 HTTP／WebSocket，只適合可信任的私人網路。
+
+> **停止服務：** 在啟動器所在 PowerShell 視窗按 Ctrl+C。若 Broker 子程序仍在執行，請於工作管理員確認並停止 Mosquitto 程序。
