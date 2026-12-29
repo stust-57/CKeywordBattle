@@ -21,7 +21,7 @@ const ckb = {
   },
   setStatus: () => {},
   esc: (value) => String(value),
-  QR: { buildWebJoinUrl: (room, role) => `https://pages.example.test/#join?room=${room}&role=${role}` },
+  QR: {},
   KEYWORDS: [],
   makeChoiceQuestion: () => ({})
 };
@@ -29,6 +29,7 @@ const ckb = {
 const context = {
   CKB: ckb,
   URL,
+  URLSearchParams,
   location: { protocol: "https:", origin: "https://pages.example.test", href: "https://pages.example.test/" },
   fetch: async (url, options) => {
     requests.push({ url: String(url), options });
@@ -62,6 +63,13 @@ const context = {
 };
 context.window = context;
 context.window.CKB = ckb;
+
+const qrSource = fs.readFileSync(require("node:path").join(__dirname, "js/qr.js"), "utf8");
+vm.runInNewContext(qrSource, context, { filename: "qr.js" });
+const joinUrl = ckb.QR.buildWebJoinUrl("583921", "player", "https://api.example.test");
+assert.equal(ckb.QR.parseJoinText(joinUrl).apiBase, "https://api.example.test");
+const createUrl = ckb.QR.buildWebCreateUrl("https://api.example.test");
+assert.equal(ckb.QR.parseCreateText(createUrl).apiBase, "https://api.example.test");
 
 const source = fs.readFileSync(require("node:path").join(__dirname, "js/task3.js"), "utf8");
 vm.runInNewContext(source, context, { filename: "task3.js" });
