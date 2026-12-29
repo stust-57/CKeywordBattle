@@ -4,6 +4,9 @@ import { describe, expect, it } from "vitest";
 const worker = exports as unknown as {
   default: { fetch(request: Request): Promise<Response> };
 };
+const roomNamespace = (env as unknown as {
+  GAME_ROOMS: DurableObjectNamespace;
+}).GAME_ROOMS;
 
 const workerFetch = (url: string, init?: RequestInit): Promise<Response> =>
   worker.default.fetch(new Request(url, init));
@@ -70,7 +73,7 @@ describe("Cloudflare Worker room management", () => {
     expect(attempts.filter((response) => response.status === 201)).toHaveLength(7);
     expect(attempts.filter((response) => response.status === 409)).toHaveLength(5);
 
-    const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(created.roomId));
+    const stub = roomNamespace.get(roomNamespace.idFromName(created.roomId));
     const snapshot = await stub.fetch("https://room.internal/internal/snapshot", {
       method: "POST"
     });
@@ -79,7 +82,7 @@ describe("Cloudflare Worker room management", () => {
   });
 
   it("rejects joins for a room that does not exist", async () => {
-    const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName("000001"));
+    const stub = roomNamespace.get(roomNamespace.idFromName("000001"));
     const response = await stub.fetch("https://room.internal/internal/join", {
       method: "POST",
       headers: { "content-type": "application/json" },
