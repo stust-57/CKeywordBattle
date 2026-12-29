@@ -126,6 +126,23 @@ test("join is rejected after the room leaves the lobby phase", async () => {
   });
 });
 
+
+test("host occupies one of the eight room slots", async () => {
+  const rooms = new Map();
+  const manager = fakeManager();
+  await withServer({ credentialManager: manager, rooms, createRoom: id => rooms.set(id, { roomId: id, phase: 0, players: new Map() }) }, async base => {
+    const created = await fetch(base + "/api/rooms", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ role: "host" })
+    });
+    const host = await created.json();
+    const joins = await Promise.all(Array.from({ length: 8 }, () => fetch(base + `/api/rooms/${host.roomId}/join`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+    })));
+    assert.equal(joins.filter(x => x.status === 200).length, 7);
+    assert.equal(joins.filter(x => x.status === 409).length, 1);
+  });
+});
+
 test("oversized and malformed request bodies are rejected", async () => {
   const rooms = new Map();
   const manager = fakeManager();
