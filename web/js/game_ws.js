@@ -26,18 +26,20 @@ CKB.GameWs = (function () {
       }
       emit("connecting", lastOpts.url || "");
       try {
-        ws = new WebSocket(lastOpts.url);
+        const socket = new WebSocket(lastOpts.url);
+        ws = socket;
       } catch (error) {
         emit("error", error && error.message ? error.message : "WebSocket 初始化失敗");
         return;
       }
 
-      ws.onopen = () => {
+      const socket = ws;
+      socket.onopen = () => {
         emit("connected", "WebSocket 已連線");
         send({ type: "get_snapshot" });
         heartbeatTimer = setInterval(() => send({ type: "ping" }), 20000);
       };
-      ws.onmessage = (event) => {
+      socket.onmessage = (event) => {
         let message;
         try {
           message = JSON.parse(String(event.data));
@@ -47,10 +49,11 @@ CKB.GameWs = (function () {
         }
         if (typeof lastOpts.onMessage === "function") lastOpts.onMessage(message);
       };
-      ws.onerror = () => {
+      socket.onerror = () => {
         if (!manualClose) emit("error", "WebSocket 連線發生錯誤");
       };
-      ws.onclose = (event) => {
+      socket.onclose = (event) => {
+        if (ws !== socket) return;
         if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
         ws = null;
         if (manualClose) emit("offline", "已中斷連線");
