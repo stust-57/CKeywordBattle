@@ -5,7 +5,7 @@
   "main": "game_service.js",
   "scripts": {
     "start": "node game_service.js",
-    "test": "node --test ../tests/emqx_cloud.test.js ../tests/task3_qr_join.test.js ../tests/dynamic_security.test.js ../tests/credential_api.test.js ../tests/room_cleanup.test.js ../tests/acl_conf.test.js ../tests/web_mqtt_ws.test.js ../tests/retained_state.test.js"
+    "test": "node --test ../tests/windows_mosquitto_config.test.js ../tests/task3_qr_join.test.js ../tests/dynamic_security.test.js ../tests/credential_api.test.js ../tests/room_cleanup.test.js ../tests/acl_conf.test.js ../tests/web_mqtt_ws.test.js ../tests/retained_state.test.js"
   },
   "dependencies": {
     "mqtt": "^5.10.3"
