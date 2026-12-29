@@ -178,6 +178,10 @@ let didStartupCleanup = false;
 
 function startCredentialApiWhenReady() {
   if (!brokerConnected || !dynsecReady || apiStarted) return;
+  if (!process.env.MQTT_WS_HOST) {
+    console.error("[ckb-api] MQTT_WS_HOST is required; refusing to issue credentials without a public WSS endpoint.");
+    return;
+  }
   apiStarted = true;
   const api = createCredentialApiServer({
     credentialManager,
