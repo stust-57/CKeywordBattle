@@ -18,15 +18,25 @@ const PROTOCOL_VERSION_DEFAULT = 1;
 const MAX_PAYLOAD_DEFAULT = 2048;
 
 function buildStatePayload(room, protocolVersion = PROTOCOL_VERSION_DEFAULT) {
-  return {
+  const activePlayers = room.players
+    ? Array.from(room.players.values()).filter((p) => p.role === 0 && p.online)
+    : [];
+  const payload = {
     protocol_version: protocolVersion,
     room_id: room.roomId,
     phase: room.phase,
     host_id: room.hostId,
     round_id: room.roundId,
     total_rounds: room.totalRounds,
-    countdown_sec: room.timerMs > 0 ? Math.ceil(room.timerMs / 1000) : 0
+    countdown_sec: room.timerMs > 0 ? Math.ceil(room.timerMs / 1000) : 0,
+    answered_count: activePlayers.filter((p) => p.answered).length,
+    total_players: activePlayers.length,
+    presenter_mode: Boolean(room.presenterMode)
   };
+  if (room.phase === 3 && room.correctWord) {
+    payload.correct_answer = room.correctWord;
+  }
+  return payload;
 }
 
 function buildScoreboardPayload(room, protocolVersion = PROTOCOL_VERSION_DEFAULT) {

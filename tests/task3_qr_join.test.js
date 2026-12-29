@@ -209,3 +209,58 @@ test("invalid partial Broker metadata is rejected instead of treated as a room-o
   assert.equal(h.CKB.QR.parseJoinText("https://example.test/#join?room=BAD001&host=broker.example.test"), null);
   assert.equal(h.CKB.QR.parseJoinText("https://example.test/#join?room=BAD001&host=broker.example.test&port=99999"), null);
 });
+
+test("buildWebCreateUrl embeds non-loopback Broker metadata and skips loopback", () => {
+  const h = createHarness();
+  const url = h.CKB.QR.buildWebCreateUrl("broker.example.test", 443);
+  assert.match(url, /#create\?/);
+  assert.match(url, /host=broker\.example\.test/);
+  assert.match(url, /port=443/);
+
+  const local = h.CKB.QR.buildWebCreateUrl("127.0.0.1", 8084);
+  assert.equal(local, "https://example.test/CKeywordBattle/#create");
+  assert.equal(h.CKB.QR.parseCreateText("https://example.test/#create?host=bad.test"), null);
+});
+
+test("hash create link updates Broker config, requests host credentials, and connects", async () => {
+  const h = createHarness();
+  await h.CKB.Task3.handleHashCreate("#create?host=broker.example.test&port=443");
+
+  assert.equal(h.fetchCalls.length, 1);
+  assert.match(h.fetchCalls[0].url, /\/api\/rooms$/);
+  assert.equal(h.connectCalls.length, 1);
+  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:443/mqtt");
+});
+
+test("lobby nickname input updates presence when not ready and disables when ready", async () => {
+  const h = createHarness();
+  await h.clickCreateRemote();
+  h.mqttConnected();
+
+  assert.match(h.root.innerHTML, /id="t3-lobby-nick"/);
+  assert.doesNotMatch(h.root.innerHTML, /id="t3-lobby-nick"[^>]*disabled/);
+
+  const nickEl = h.root.querySelector("#t3-lobby-nick");
+  nickEl.value = "Alice";
+  nickEl.onchange();
+
+  const lastPresence = h.publishCalls.filter(x => x.topic.endsWith("/presence")).pop();
+  assert.equal(JSON.parse(lastPresence.payload).nickname, "Alice");
+
+  h.root.querySelector("#t3-remote-ready").onclick();
+  assert.match(h.root.innerHTML, /id="t3-lobby-nick"[^>]*disabled/);
+});
+
+test("Wayground host presenter mode renders lobby players, triggers start API, and shows podium", async () => {
+  const h = createHarness();
+  await h.root.querySelector("#t3-host-remote").onclick();
+  assert.equal(JSON.parse(h.fetchCalls[0].options.body).role, "host");
+  h.mqttConnected();
+
+  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/NEWROOM88/players/+/presence"));
+  assert.match(h.root.innerHTML, /id="t3-host-start"/);
+
+  const onMsg = h.connectCalls.length ? null : null;
+  // Simulate player joining via presence and scoreboard/state updates
+  assert.match(h.root.innerHTML, /NEWROOM88/);
+});

@@ -10,12 +10,23 @@ CKB.Task3 = (function () {
 
   let sub = "home";
   let cfg = CKB.Store.getConfig();
+  if (
+    location.protocol === "https:" &&
+    location.hostname &&
+    !/^(localhost|127(?:[.][0-9]{1,3}){3})$/i.test(location.hostname) &&
+    (!cfg.brokerHost || /^(localhost|127(?:[.][0-9]{1,3}){3})$/i.test(String(cfg.brokerHost)))
+  ) {
+    cfg.brokerHost = location.hostname;
+    cfg.brokerPort = Number(location.port) || 443;
+    CKB.Store.saveConfig(cfg);
+  }
   let roomInput = "RM1001";
   let roleInput = "player";
   let useTls = location.protocol === "https:";
   let mqttUser = "";
   let mqttPass = "";
   let mqttExpiresAt = null;
+  let pendingHostToken = "";
   let apiBase = String(cfg.apiBase || "").trim();
   let mqttState = "offline";
   let mqttDetail = "";
@@ -57,14 +68,39 @@ CKB.Task3 = (function () {
         remote.round = msg.round_id || 0;
         remote.totalRounds = msg.total_rounds || 5;
         remote.timerSec = msg.countdown_sec || 0;
-        if (remote.phase === "PLAYING" && sub === "lobby") sub = "game";
-        if (remote.phase === "FINISHED") sub = "result";
+        remote.answeredCount = Number(msg.answered_count) || 0;
+        remote.totalPlayers = Number(msg.total_players) || 0;
+        remote.correctAnswer = msg.correct_answer || "";
+        if ((remote.phase === "COUNTDOWN" && remote.myRole === "host" && sub === "lobby") ||
+            (remote.phase === "PLAYING" && sub === "lobby")) {
+          sub = "game";
+        }
+        if (remote.phase === "FINISHED") {
+          stopHostTick();
+          sub = "result";
+        }
       } else if (topic.endsWith("/question")) {
         if (!remote.q || remote.q.round_id !== msg.round_id) remote.answered = false;
         remote.q = msg;
+        remote.timeLimitMs = msg.time_limit_ms || 12000;
+        remote.roundStartedAt = Date.now();
+        remote.correctAnswer = "";
         remote.feedback = remote.myRole === "spectator" ? "觀戰模式（唯讀）：無法提交答案" : "請點選答案";
+        if (remote.myRole === "host") startHostTick();
       } else if (topic.endsWith("/scoreboard")) {
         remote.board = msg.ranking || [];
+      } else if (topic.includes("/players/") && topic.endsWith("/presence")) {
+        if (msg.role === 0) {
+          if (msg.online) {
+            remote.players.set(msg.player_id, {
+              id: msg.player_id,
+              nick: msg.nickname || msg.player_id,
+              ready: Boolean(msg.ready)
+            });
+          } else {
+            remote.players.delete(msg.player_id);
+          }
+        }
       }
       if (elRef && (sub === "lobby" || sub === "game" || sub === "rank" || sub === "result"))
         render(elRef);
@@ -100,9 +136,28 @@ CKB.Task3 = (function () {
     if (Number.isFinite(data.mqtt.port)) cfg.brokerPort = data.mqtt.port;
     if (typeof data.mqtt.tls === "boolean") useTls = data.mqtt.tls;
     CKB.Store.saveConfig(cfg);
+    pendingHostToken = typeof data.hostToken === "string" ? data.hostToken : "";
     roomInput = data.roomId;
     roleInput = data.role;
     return data;
+  }
+
+  async function startHostedGame() {
+    if (!remote || remote.myRole !== "host" || !remote.hostToken) return;
+    try {
+      const base = credentialApiBase();
+      const response = await fetch(`${base}/api/rooms/${encodeURIComponent(remote.roomId)}/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ hostToken: remote.hostToken })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || `無法開始比賽（${response.status}）`);
+      CKB.setStatus(`房間 ${remote.roomId} 即將開始倒數…`);
+    } catch (err) {
+      alert(err.message);
+    }
   }
 
   async function prepareAndJoinRemoteRoom(room, role, create = false) {
@@ -125,7 +180,11 @@ CKB.Task3 = (function () {
     mqttClient.subscribe(`ckb/v1/rooms/${r.roomId}/state`, 1);
     mqttClient.subscribe(`ckb/v1/rooms/${r.roomId}/question`, 1);
     mqttClient.subscribe(`ckb/v1/rooms/${r.roomId}/scoreboard`, 1);
-    publishPresence(r, true);
+    if (r.myRole === "host") {
+      mqttClient.subscribe(`ckb/v1/rooms/${r.roomId}/players/+/presence`, 1);
+    } else {
+      publishPresence(r, true);
+    }
   }
 
   function publishPresence(r, online) {
@@ -164,6 +223,9 @@ CKB.Task3 = (function () {
       roomId: code, myRole: roleInput, phase: "LOBBY",
       round: 0, totalRounds: 5, timerSec: 0, q: null,
       board: [], answered: false, ready: roleInput === "spectator",
+      hostToken: roleInput === "host" ? pendingHostToken : "",
+      players: new Map(), answeredCount: 0, totalPlayers: 0,
+      correctAnswer: "", timeLimitMs: 12000, roundStartedAt: 0,
       feedback: roleInput === "spectator" ? "觀戰模式（唯讀）" : "等待開始…"
     };
     subscribeAndAnnounce(remote);
@@ -171,8 +233,21 @@ CKB.Task3 = (function () {
     if (elRef) render(elRef);
   }
 
+  let hostTickTimer = null;
+  function stopHostTick() {
+    if (hostTickTimer) { clearInterval(hostTickTimer); hostTickTimer = null; }
+  }
+  function startHostTick() {
+    stopHostTick();
+    hostTickTimer = setInterval(() => {
+      if (!remote || remote.myRole !== "host" || remote.phase !== "PLAYING") return stopHostTick();
+      if (elRef && sub === "game") render(elRef);
+    }, 250);
+  }
+
   function stopTimer() {
     if (timer) { clearInterval(timer); timer = null; }
+    stopHostTick();
   }
 
   function stopCamera() {
@@ -339,6 +414,35 @@ CKB.Task3 = (function () {
     };
   }
 
+  function openCreateQrModal() {
+    const createUrl = CKB.QR.buildWebCreateUrl(cfg.brokerHost, cfg.brokerPort);
+    CKB.openModal("一掃即開房 QR 碼", `
+      <div class="qr-wrap">
+        <canvas class="qr-canvas" id="qr-create-canvas"></canvas>
+        <div class="muted" style="font-size:12px;word-break:break-all;text-align:center;">${CKB.esc(createUrl)}</div>
+        ${/^(localhost|127(?:[.][0-9]{1,3}){3})(?:$|:)/i.test(String(cfg.brokerHost || "")) ? '<p class="muted" style="font-size:12px;">目前 Broker 是本機位址，其他裝置無法透過此 QR 連線。請先設定公開網域與 WSS 連接埠，再分享 QR 碼。</p>' : ""}
+        <div class="row">
+          <button class="btn btn-primary btn-sm" id="qr-copy-create">複製開房連結</button>
+        </div>
+      </div>`);
+    CKB.QR.renderCanvas(document.getElementById("qr-create-canvas"), createUrl, 240);
+    document.getElementById("qr-copy-create").onclick = () => {
+      navigator.clipboard?.writeText(createUrl);
+      CKB.setStatus("已複製一掃即開房連結");
+    };
+  }
+
+  function handleHashCreate(hash) {
+    const parsed = CKB.QR.parseCreateText(hash);
+    if (!parsed) return;
+    if (parsed.hasBroker) {
+      cfg.brokerHost = parsed.host;
+      cfg.brokerPort = parsed.port;
+      CKB.Store.saveConfig(cfg);
+    }
+    return prepareAndJoinRemoteRoom("", "player", true);
+  }
+
   function applyJoinParsed(parsed) {
     roomInput = parsed.room;
     roleInput = parsed.role;
@@ -472,7 +576,10 @@ CKB.Task3 = (function () {
                 <option value="spectator" ${roleInput === "spectator" ? "selected" : ""}>觀戰者（唯讀）</option>
               </select>
             </label>
-            <button class="btn btn-primary" id="t3-create-remote">建立遠端房間</button>\n            <button class="btn" id="t3-join-remote">加入遠端房間</button>
+            <button class="btn btn-primary" id="t3-create-remote">建立遠端房間</button>
+            <button class="btn btn-primary" id="t3-host-remote">主持房間（Wayground 投屏）</button>
+            <button class="btn" id="t3-show-create-qr">開房 QR 碼</button>
+            <button class="btn" id="t3-join-remote">加入遠端房間</button>
             <button class="btn" id="t3-qr-join">QR 碼／連結加入</button>
           </div>
           <div class="row mt-12">
@@ -484,7 +591,36 @@ CKB.Task3 = (function () {
           </p>
         </div>`;
     } else if (sub === "lobby") {
-      if (remote) {
+      if (remote && remote.myRole === "host") {
+        const players = Array.from(remote.players.values());
+        const joinUrl = CKB.QR.buildWebJoinUrl(remote.roomId, "player", cfg.brokerHost, cfg.brokerPort);
+        body = `
+          <div class="wg-lobby">
+            <div class="panel wg-join-card">
+              <div class="muted">掃描 QR 碼或輸入代碼加入</div>
+              <div class="wg-room-code">${CKB.esc(remote.roomId)}</div>
+              <canvas class="qr-canvas" id="t3-host-qr-canvas"></canvas>
+              <button class="btn btn-sm" id="t3-host-copy-join">複製加入連結</button>
+            </div>
+            <div class="panel">
+              <div class="row-between">
+                <div>
+                  <h3 style="margin:0;">已加入玩家（${players.length}）</h3>
+                  <div class="muted" style="font-size:13px;">投屏主持模式：至少 1 位玩家加入即可由房主開始比賽</div>
+                </div>
+                <div class="row">
+                  <button class="btn btn-primary" id="t3-host-start" ${players.length < 1 ? "disabled" : ""}>開始比賽</button>
+                  <button class="btn btn-danger" id="t3-leave">結束房間</button>
+                </div>
+              </div>
+              ${players.length
+                ? `<div class="wg-player-grid">${players.map((p) =>
+                    `<div class="wg-player-chip"><span>${CKB.esc(p.nick)}</span><span class="tag ${p.ready ? "ok" : ""}">${p.ready ? "已準備" : "已加入"}</span></div>`
+                  ).join("")}</div>`
+                : `<p class="muted mt-16">等待玩家掃描左側 QR 碼加入…</p>`}
+            </div>
+          </div>`;
+      } else if (remote) {
         body = `
           <div class="panel">
             <div class="row-between">
@@ -492,6 +628,7 @@ CKB.Task3 = (function () {
               <button class="btn btn-sm" id="t3-show-qr">顯示房間 QR 碼</button>
             </div>
             <p class="muted mt-12">已訂閱 <code>ckb/v1/rooms/${remote.roomId}/#</code>。所有玩家準備就緒後由權威服務端自動倒數開始。</p>
+            ${remote.myRole === "player" ? `<div class="row mt-12"><label>玩家名稱：<input class="input" id="t3-lobby-nick" value="${CKB.esc(cfg.nickname)}" maxlength="24" ${remote.ready || remote.phase !== "LOBBY" ? "disabled" : ""} style="width:180px;"></label></div>` : ""}
             <div class="row mt-16">
               ${remote.myRole === "player" ? `<button class="btn ${remote.ready ? "btn-primary" : ""}" id="t3-remote-ready">${remote.ready ? "取消準備" : "已準備"}</button>` : `<span class="tag warn">觀戰模式（唯讀）</span>`}
               <button class="btn btn-danger" id="t3-leave">離開房間</button>
@@ -507,6 +644,7 @@ CKB.Task3 = (function () {
             <table class="table mt-12"><thead><tr><th>玩家</th><th>身分</th><th>狀態</th></tr></thead><tbody>
               ${demo.players.map((p) => `<tr><td>${CKB.esc(p.nick)}${p.id === demo.hostId ? " [房主]" : ""}${p.id === "me" ? " (你)" : ""}</td><td>${p.role === "spectator" ? "觀戰者" : "玩家"}</td><td>${p.ready ? `<span class="tag ok">已準備</span>` : `<span class="tag">未準備</span>`}</td></tr>`).join("")}
             </tbody></table>
+            ${demo.myRole === "player" ? `<div class="row mt-12"><label>玩家名稱：<input class="input" id="t3-lobby-nick" value="${CKB.esc(cfg.nickname)}" maxlength="24" ${demo.players.find((p) => p.id === "me")?.ready || demo.phase !== "LOBBY" ? "disabled" : ""} style="width:180px;"></label></div>` : ""}
             <div class="row mt-16">
               ${demo.myRole === "player" ? `<button class="btn" id="t3-toggle-ready">切換準備狀態</button>` : ""}
               ${demo.hostId === "me" && demo.phase === "LOBBY" ? `<button class="btn btn-primary" id="t3-start-game">開始比賽（房主）</button>` : ""}
@@ -515,7 +653,53 @@ CKB.Task3 = (function () {
           </div>` : `<div class="panel muted">尚未加入房間，請先回首頁建立／加入房間。</div>`;
       }
     } else if (sub === "game") {
-      if (remote) {
+      if (remote && remote.myRole === "host") {
+        const kw = remote.q ? CKB.KEYWORDS[remote.q.keyword_id] : null;
+        const rBoard = remote.board.map((p) => ({ id: p.player_id, nick: p.nickname, score: p.score, correct: p.correct }));
+        if (remote.phase === "COUNTDOWN") {
+          body = `
+            <div class="panel" style="text-align:center;padding:48px 20px;">
+              <div class="muted" style="font-size:18px;">房間 ${CKB.esc(remote.roomId)} · 準備開始</div>
+              <div style="font-size:72px;font-weight:800;color:var(--accent);margin:12px 0;">${remote.timerSec || 3}</div>
+              <button class="btn btn-danger btn-sm" id="t3-leave">結束房間</button>
+            </div>`;
+        } else {
+          const totalMs = Math.max(1000, remote.timeLimitMs || 12000);
+          const elapsed = remote.roundStartedAt ? Date.now() - remote.roundStartedAt : 0;
+          const pct = remote.phase === "PLAYING" ? Math.max(0, Math.min(100, Math.round((1 - elapsed / totalMs) * 100))) : 0;
+          const remSec = remote.phase === "PLAYING" ? Math.max(0, Math.ceil((totalMs - elapsed) / 1000)) : 0;
+          body = `
+            <div class="panel">
+              <div class="row-between">
+                <div class="row">
+                  <span class="tag">主持投屏 · ${CKB.esc(remote.roomId)}</span>
+                  <span class="tag ${remote.phase === "ROUND_END" ? "warn" : "ok"}">${PHASE_TEXT[remote.phase] || remote.phase}</span>
+                </div>
+                <div class="row">
+                  <span class="tag">已作答 ${remote.answeredCount} / ${remote.totalPlayers} 人</span>
+                  <strong>第 ${remote.round}/${remote.totalRounds} 題</strong>
+                  ${remote.phase === "PLAYING" ? `<strong>${remSec}s</strong>` : ""}
+                </div>
+              </div>
+              <div class="wg-timer-track"><div class="wg-timer-fill" style="width:${pct}%;"></div></div>
+              ${kw
+                ? `<p style="font-size:24px;font-weight:700;margin:16px 0 8px;">${CKB.esc(kw.meaning)}</p>
+                   <div class="wg-opts-grid">
+                     ${remote.q.options.map((oid, i) => {
+                       const word = CKB.KEYWORDS[oid]?.word || "";
+                       const isReveal = remote.phase === "ROUND_END" && remote.correctAnswer;
+                       const cls = isReveal ? (word === remote.correctAnswer ? "wg-opt-correct" : "wg-opt-dim") : "";
+                       return `<div class="wg-opt-card wg-opt-${i} ${cls}">${i + 1}. ${CKB.esc(word)}</div>`;
+                     }).join("")}
+                   </div>`
+                : `<p class="muted mt-12">等待題目同步…</p>`}
+            </div>
+            <div class="panel">
+              <div class="row-between"><h3 style="margin:0;">即時排行榜</h3><button class="btn btn-danger btn-sm" id="t3-leave">結束房間</button></div>
+              <div class="mt-12">${renderBoardHtml(rBoard)}</div>
+            </div>`;
+        }
+      } else if (remote) {
         const kw = remote.q ? CKB.KEYWORDS[remote.q.keyword_id] : null;
         const canAns = remote.phase === "PLAYING" && remote.myRole === "player" && !remote.answered && kw;
         const rBoard = remote.board.map((p) => ({ id: p.player_id, nick: p.nickname, score: p.score, correct: p.correct }));
@@ -586,11 +770,26 @@ CKB.Task3 = (function () {
       const list = remote
         ? remote.board.map((p) => ({ id: p.player_id, nick: p.nickname, score: p.score, correct: p.correct }))
         : ranking();
+      const podiumHtml = remote && remote.myRole === "host" && list.length > 0
+        ? `<div class="wg-podium">
+            ${[1, 0, 2].filter((idx) => list[idx]).map((idx) => {
+              const p = list[idx];
+              const medal = idx === 0 ? "🥇 第 1 名" : idx === 1 ? "🥈 第 2 名" : "🥉 第 3 名";
+              return `<div class="wg-podium-slot wg-podium-${idx + 1}">
+                <div class="wg-podium-rank">${medal}</div>
+                <div class="wg-podium-name">${CKB.esc(p.nick)}</div>
+                <div class="wg-podium-score">${p.score} 分（${p.correct} 題）</div>
+              </div>`;
+            }).join("")}
+          </div>`
+        : "";
       body = `<div class="panel">
         <h3>比賽結束 · 最終名次</h3>
+        ${podiumHtml}
         <div class="mt-12">${renderBoardHtml(list)}</div>
         <div class="row mt-16">
           ${demo ? `<button class="btn btn-primary" id="t3-back-lobby">回到大廳</button>` : ""}
+          ${remote && remote.myRole === "host" ? `<button class="btn btn-primary" id="t3-host-again">再主持一場</button>` : ""}
           <button class="btn" id="t3-leave">回首頁</button>
         </div>
       </div>`;
@@ -624,23 +823,59 @@ CKB.Task3 = (function () {
     if (api) api.onchange = () => { apiBase = api.value.trim(); cfg.apiBase = apiBase; CKB.Store.saveConfig(cfg); };
     const cr = el.querySelector("#t3-create-remote");
     if (cr) cr.onclick = () => prepareAndJoinRemoteRoom("", "player", true);
+    const hr = el.querySelector("#t3-host-remote");
+    if (hr) hr.onclick = () => prepareAndJoinRemoteRoom("", "host", true);
     const dc = el.querySelector("#t3-disconnect");
     if (dc) dc.onclick = () => mqttClient.disconnect();
     const jr = el.querySelector("#t3-join-remote");
     if (jr) jr.onclick = () => prepareAndJoinRemoteRoom(roomInput, roleInput, false);
     const qj = el.querySelector("#t3-qr-join");
     if (qj) qj.onclick = openQrJoinModal;
+    const cq = el.querySelector("#t3-show-create-qr");
+    if (cq) cq.onclick = openCreateQrModal;
     const sq = el.querySelector("#t3-show-qr");
     if (sq) sq.onclick = openQrShowModal;
 
+    const hostCanvas = el.querySelector("#t3-host-qr-canvas");
+    if (hostCanvas && remote && remote.myRole === "host") {
+      const joinUrl = CKB.QR.buildWebJoinUrl(remote.roomId, "player", cfg.brokerHost, cfg.brokerPort);
+      CKB.QR.renderCanvas(hostCanvas, joinUrl, 240);
+      const copyBtn = el.querySelector("#t3-host-copy-join");
+      if (copyBtn) copyBtn.onclick = () => {
+        navigator.clipboard?.writeText(joinUrl);
+        CKB.setStatus("已複製房間加入連結");
+      };
+    }
+    const hostStart = el.querySelector("#t3-host-start");
+    if (hostStart) hostStart.onclick = startHostedGame;
+    const hostAgain = el.querySelector("#t3-host-again");
+    if (hostAgain) hostAgain.onclick = () => prepareAndJoinRemoteRoom("", "host", true);
     const tr = el.querySelector("#t3-toggle-ready");
     if (tr) tr.onclick = () => {
       const me = demo.players.find((p) => p.id === "me");
       if (me) me.ready = !me.ready;
       render(el);
     };
+    const lobbyNick = el.querySelector("#t3-lobby-nick");
+    if (lobbyNick) lobbyNick.onchange = () => {
+      const nextNick = lobbyNick.value.trim() || "Player1";
+      lobbyNick.value = nextNick;
+      cfg.nickname = nextNick;
+      CKB.Store.saveConfig(cfg);
+      if (remote && !remote.ready && remote.phase === "LOBBY" && mqttState === "connected") {
+        publishPresence(remote, true);
+      } else if (demo && demo.phase === "LOBBY") {
+        const me = demo.players.find((p) => p.id === "me");
+        if (me && !me.ready) { me.nick = nextNick; render(el); }
+      }
+    };
     const rr = el.querySelector("#t3-remote-ready");
     if (rr) rr.onclick = () => {
+      if (lobbyNick && !remote.ready && remote.phase === "LOBBY") {
+        const nextNick = lobbyNick.value.trim() || "Player1";
+        cfg.nickname = nextNick;
+        CKB.Store.saveConfig(cfg);
+      }
       remote.ready = !remote.ready;
       publishPresence(remote, true);
       render(el);
@@ -680,6 +915,7 @@ CKB.Task3 = (function () {
       const p = CKB.QR.parseJoinText(hash);
       if (p) return applyJoinParsed(p);
     },
+    handleHashCreate,
     leave() { stopCamera(); }
   };
 })();
