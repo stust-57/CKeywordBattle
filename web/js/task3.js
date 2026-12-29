@@ -778,7 +778,7 @@ CKB.Task3 = (function () {
 
     const hostCanvas = el.querySelector("#t3-host-qr-canvas");
     if (hostCanvas && remote && remote.myRole === "host") {
-      const joinUrl = CKB.QR.buildWebJoinUrl(remote.roomId, "player");
+      const joinUrl = CKB.QR.buildWebJoinUrl(remote.roomId, "player", apiBase);
       CKB.QR.renderCanvas(hostCanvas, joinUrl, 240);
       const copyBtn = el.querySelector("#t3-host-copy-join");
       if (copyBtn) copyBtn.onclick = () => {
