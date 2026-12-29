@@ -60,6 +60,7 @@ CKB.Task3 = (function () {
         ]));
         const self = members.find((m) => m.playerId === myId);
         remote.answered = Boolean(self && self.answered);
+        if (self) remote.myName = self.displayName;
         remote.answeredCount = members.filter((m) => m.role === "player" && m.answered).length;
         remote.totalPlayers = members.filter((m) => m.role === "player").length;
         if (remote.myRole === "spectator") remote.feedback = "觀戰模式（唯讀）：無法提交答案";
@@ -74,8 +75,12 @@ CKB.Task3 = (function () {
       } else if (message.type === "answer_result") {
         remote.answered = true;
         remote.feedback = message.correct ? `✓ 正確！+${Number(message.scoreDelta) || 0} 分（伺服器計分）` : "✗ 答錯，已由伺服器計分";
+      } else if (message.type === "rename_result") {
+        remote.myName = String(message.display_name || remote.myName);
+        CKB.setStatus(`已改名：${remote.myName}`);
       } else if (message.type === "error") {
-        remote.feedback = message.error || "伺服器拒絕此操作";
+        if (message.error === "RENAME_NOT_ALLOWED") CKB.setStatus("比賽已開始，無法再改名。");
+        else remote.feedback = message.error || "伺服器拒絕此操作";
       } else if (message.type === "pong") return;
       if (elRef) render(elRef);
     },
@@ -120,7 +125,51 @@ CKB.Task3 = (function () {
     pendingHostToken = data.role === "host" ? data.token : "";
     roomInput = data.roomId;
     roleInput = data.role;
+    saveRoomCredentials(data);
     return data;
+  }
+
+  // 同一瀏覽器分頁曾加入過該房間時，沿用既有成員身分（避免重複加入）。
+  function credStorageKey(base, roomId) {
+    return "ckb-room-cred:" + base + ":" + String(roomId).trim();
+  }
+
+  function saveRoomCredentials(data) {
+    try {
+      const base = credentialApiBase();
+      sessionStorage.setItem(credStorageKey(base, data.roomId), JSON.stringify({
+        base,
+        roomId: data.roomId,
+        playerId: data.playerId,
+        token: data.token,
+        role: data.role,
+        savedAt: Date.now()
+      }));
+    } catch { /* storage 不可用（私密模式等）：退回每次重新加入的原行為 */ }
+  }
+
+  function readRoomCredentials(roomId) {
+    try {
+      const base = credentialApiBase();
+      const raw = sessionStorage.getItem(credStorageKey(base, roomId));
+      if (!raw) return null;
+      const saved = JSON.parse(raw);
+      if (!saved || !saved.token || !saved.roomId || saved.base !== base) return null;
+      return saved;
+    } catch { return null; }
+  }
+
+  function clearRoomCredentials(roomId) {
+    try { sessionStorage.removeItem(credStorageKey(credentialApiBase(), roomId)); } catch { /* ignore */ }
+  }
+
+  function attachRemoteRoom(saved) {
+    myId = saved.playerId || "";
+    roomToken = saved.token;
+    pendingHostToken = saved.role === "host" ? saved.token : "";
+    roomInput = saved.roomId;
+    roleInput = saved.role;
+    joinRemoteRoom({ roomId: saved.roomId, role: saved.role, token: saved.token });
   }
 
   async function startHostedGame() {
@@ -141,11 +190,30 @@ CKB.Task3 = (function () {
   }
 
   async function prepareAndJoinRemoteRoom(room, role, create = false) {
+    manualDisconnect = true;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    gameSocket.disconnect();
+    manualDisconnect = false;
+
+    // 同一分頁已加入過此房間（重新整理／再點加入）→ 沿用既有成員身分，避免重複 entries
+    if (!create) {
+      const saved = readRoomCredentials(room);
+      if (saved && saved.role === role) {
+        CKB.setStatus(`此分頁已加入房間 ${saved.roomId}，沿用既有身分重新連線…`);
+        try {
+          attachRemoteRoom(saved);
+          await connectRemoteSocket();
+          CKB.setStatus(`已沿用既有身分連線房間 ${saved.roomId}（未建立新玩家）`);
+          if (elRef) render(elRef);
+          return;
+        } catch (rejoinError) {
+          clearRoomCredentials(room);
+          CKB.setStatus(`儲存憑證已失效（${rejoinError.message}），重新加入房間 ${saved.roomId}…`);
+        }
+      }
+    }
+
     try {
-      manualDisconnect = true;
-      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-      gameSocket.disconnect();
-      manualDisconnect = false;
       CKB.setStatus(create ? "正在建立 Cloudflare 遊戲房間…" : "正在加入 Cloudflare 遊戲房間…");
       const data = await requestTemporaryCredentials(room, role, create);
       joinRemoteRoom(data);
@@ -178,7 +246,7 @@ CKB.Task3 = (function () {
     remote = {
       roomId: code, myRole: (data && data.role) || roleInput, phase: "LOBBY",
       round: 0, totalRounds: 5, timerSec: 0, q: null,
-      board: [], answered: false, ready: true,
+      board: [], answered: false, ready: true, myName: "",
       hostToken: (data && data.role === "host") ? data.token : "",
       players: new Map(), answeredCount: 0, totalPlayers: 0,
       correctAnswer: "", timeLimitMs: 12000, roundStartedAt: 0,
@@ -565,6 +633,7 @@ CKB.Task3 = (function () {
                     `<div class="wg-player-chip"><span>${CKB.esc(p.nick)}</span><span class="tag ${p.ready ? "ok" : ""}">${p.ready ? "已準備" : "已加入"}</span></div>`
                   ).join("")}</div>`
                 : `<p class="muted mt-16">等待玩家掃描左側 QR 碼加入…</p>`}
+              ${remote.phase === "LOBBY" ? `<div class="row mt-12"><label>玩家名稱：<input class="input" id="t3-lobby-nick" value="${CKB.esc(remote.myName || "")}" maxlength="16" style="width:150px;"></label><button class="btn btn-sm" id="t3-rename">改名</button><span class="muted" style="font-size:12px;">僅大廳可改名</span></div>` : ""}
             </div>
           </div>`;
       } else if (remote) {
@@ -579,6 +648,7 @@ CKB.Task3 = (function () {
               ${remote.myRole === "player" ? `<span class="tag ok">已加入房間</span>` : `<span class="tag warn">觀戰模式（唯讀）</span>`}
               <button class="btn btn-danger" id="t3-leave">離開房間</button>
             </div>
+            ${remote.myRole !== "spectator" && remote.phase === "LOBBY" ? `<div class="row mt-12"><label>玩家名稱：<input class="input" id="t3-lobby-nick" value="${CKB.esc(remote.myName || "")}" maxlength="16" style="width:150px;"></label><button class="btn btn-sm" id="t3-rename">改名</button><span class="muted" style="font-size:12px;">僅大廳可改名</span></div>` : ""}
           </div>`;
       } else {
         body = demo ? `
@@ -807,6 +877,24 @@ CKB.Task3 = (function () {
         if (me && !me.ready) { me.nick = nextNick; render(el); }
       }
     };
+    const remoteRenameBtn = el.querySelector("#t3-rename");
+    if (remoteRenameBtn && remote) {
+      const doRemoteRename = () => {
+        const input = el.querySelector("#t3-lobby-nick");
+        if (!input) return;
+        const name = String(input.value || "").trim();
+        if (name.length < 1 || name.length > 16) { CKB.setStatus("名稱需為 1–16 個字元。"); return; }
+        if (!gameSocket.send({ type: "rename", displayName: name })) { CKB.setStatus("WebSocket 未連線，無法改名。"); return; }
+        cfg.nickname = name;
+        CKB.Store.saveConfig(cfg);
+        remote.myName = name;
+        CKB.setStatus(`改名已送出：${name}（等待伺服器確認）`);
+        render(el);
+      };
+      remoteRenameBtn.onclick = doRemoteRename;
+      const renameInput = el.querySelector("#t3-lobby-nick");
+      if (renameInput) renameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") doRemoteRename(); });
+    }
     el.querySelectorAll("[data-t3ropt]").forEach((b) => b.onclick = () => {
       if (!remote || remote.answered || !remote.q || remote.myRole === "spectator") return;
       const oid = remote.q.options[Number(b.dataset.t3ropt)];

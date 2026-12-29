@@ -45,7 +45,7 @@ async function getSnapshot(roomId: string) {
       phase: string;
       roundId: number;
       currentQuestion?: { prompt: string; options: number[] };
-      members: Array<{ playerId: string; role: string; score: number; correct: number; streak: number; online?: boolean }>;
+      members: Array<{ playerId: string; displayName: string; role: string; score: number; correct: number; streak: number; answered?: boolean; online?: boolean }>;
     };
     scoreboard: Array<{ rank: number; score: number; correct: number }>;
   };
@@ -377,5 +377,57 @@ describe("Cloudflare Worker authoritative room and game core", () => {
     }
     const afterCleanup = await stub.fetch("https://room.internal/internal/snapshot", { method: "POST" });
     expect(afterCleanup.status).toBe(404);
+  });
+
+  it("supports lobby rename via WebSocket, rejects invalid names, and blocks rename after start", async () => {
+    const host = await createHost();
+    const joined = await joinMember(host.roomId, "OldName");
+    expect(joined.response.status).toBe(201);
+
+    const ticketResponse = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/ws-ticket", {
+      method: "POST",
+      headers: { authorization: "Bearer " + joined.data.token }
+    });
+    const ticketData = await ticketResponse.json() as { ticket: string };
+    const upgrade = await workerFetch(
+      "https://ckb.test/ws/" + host.roomId + "?ticket=" + encodeURIComponent(ticketData.ticket),
+      { headers: { origin: "https://stust-57.github.io", upgrade: "websocket" } }
+    );
+    expect(upgrade.status).toBe(101);
+    const socket = (upgrade as Response & { webSocket?: WebSocket }).webSocket!;
+    socket.accept();
+    const nextMessage = (matcher: (message: Record<string, unknown>) => boolean) =>
+      new Promise<Record<string, unknown>>((resolve) => {
+        const listener = (event: MessageEvent) => {
+          const message = JSON.parse(String(event.data)) as Record<string, unknown>;
+          if (matcher(message)) {
+            socket.removeEventListener("message", listener);
+            resolve(message);
+          }
+        };
+        socket.addEventListener("message", listener);
+      });
+    await expect(nextMessage((m) => m.type === "snapshot")).resolves.toMatchObject({ type: "snapshot" });
+
+    socket.send(JSON.stringify({ type: "rename", displayName: "  NewName  " }));
+    await expect(nextMessage((m) => m.type === "rename_result" || m.type === "error"))
+      .resolves.toMatchObject({ type: "rename_result", display_name: "NewName" });
+    const renamed = await getSnapshot(host.roomId);
+    expect(renamed.room.members.find((member) => member.playerId === joined.data.playerId)?.displayName)
+      .toBe("NewName");
+
+    socket.send(JSON.stringify({ type: "rename", displayName: "x".repeat(17) }));
+    await expect(nextMessage((m) => m.type === "error" && String(m.error).includes("1–16")))
+      .resolves.toMatchObject({ type: "error" });
+
+    const started = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/start", {
+      method: "POST",
+      headers: { authorization: "Bearer " + host.token }
+    });
+    expect(started.status).toBe(200);
+    socket.send(JSON.stringify({ type: "rename", displayName: "TooLate" }));
+    await expect(nextMessage((m) => m.type === "error" && m.error === "RENAME_NOT_ALLOWED"))
+      .resolves.toMatchObject({ error: "RENAME_NOT_ALLOWED" });
+    socket.close(1000, "test complete");
   });
 });

@@ -31,10 +31,10 @@ The backend supports native WebSocket connections using the Workers Hibernation 
 
 - Request a one-time 30-second ticket: POST /api/rooms/{roomId}/ws-ticket with Authorization: Bearer {token}.
 - Upgrade: GET /ws/{roomId}?ticket={ticket} with the browser WebSocket API. The ticket is consumed once and cannot be replayed.
-- Client messages: get_snapshot, ping, and player-only answer messages containing roundId, answerId, and answer.
-- Server messages: snapshot, final_result, answer_result, error, and pong.
+- Client messages: get_snapshot, ping, player-only answer (roundId, answerId, answer), and rename (displayName) which is accepted only while the room phase is LOBBY.
+- Server messages: snapshot, final_result, answer_result, rename_result, error, and pong.
 - Snapshots include a question prompt and four option IDs, but never expose the answer keyword ID or correct answer.
-- The browser frontend requests a fresh ticket after reconnecting and restores room state from a new snapshot. The temporary bearer token remains in page memory and is not written to local storage.
+- The browser frontend requests a fresh ticket after reconnecting and restores room state from a new snapshot. The join response is cached in sessionStorage per room so a refreshed tab reuses its existing membership instead of creating a duplicate player; the token is not sent to any other origin.
 - The final leaderboard is broadcast before the Durable Object clears room state.
 
 ## Stage boundaries

@@ -504,6 +504,31 @@ export class GameRoom extends DurableObject<GameRoomEnv> {
       socket.send(JSON.stringify({ type: "snapshot", data: room ? publicSnapshot(room) : null }));
       return;
     }
+    if (payload.type === "rename") {
+      const room = await this.ctx.storage.get<RoomMetadata>("metadata");
+      if (!room || room.phase !== "LOBBY") {
+        socket.send(JSON.stringify({ type: "error", error: "RENAME_NOT_ALLOWED" }));
+        return;
+      }
+      const member = room.members.find((item) => item.playerId === attachment.playerId);
+      if (!member) {
+        socket.send(JSON.stringify({ type: "error", error: "UNKNOWN_MEMBER" }));
+        return;
+      }
+      const raw = typeof payload.displayName === "string" ? payload.displayName : "";
+      const trimmed = raw.trim();
+      if (trimmed.length < 1 || trimmed.length > 16 || /[\u0000-\u001f\u007f]/.test(raw)) {
+        socket.send(JSON.stringify({ type: "error", error: "displayName must be 1–16 characters" }));
+        return;
+      }
+      if (member.displayName !== trimmed) {
+        member.displayName = trimmed;
+        await this.ctx.storage.put("metadata", room);
+      }
+      socket.send(JSON.stringify({ type: "rename_result", display_name: trimmed }));
+      await this.broadcastSnapshot();
+      return;
+    }
     if (payload.type !== "answer" || attachment.role !== "player") {
       socket.send(JSON.stringify({ type: "error", error: "READ_ONLY_OR_UNSUPPORTED" }));
       return;
