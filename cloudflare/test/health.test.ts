@@ -231,6 +231,7 @@ describe("Cloudflare Worker authoritative room and game core", () => {
     );
     expect(upgrade.status).toBe(101);
     const socket = (upgrade as Response & { webSocket?: WebSocket }).webSocket;
+    socket?.accept();
     socket?.close(1000, "test complete");
 
     const replay = await workerFetch(
