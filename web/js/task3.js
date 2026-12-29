@@ -216,7 +216,7 @@ CKB.Task3 = (function () {
       return alert("尚未連線至 MQTT Broker。請先點擊「連線 Broker」，或使用「本機示範模式」。");
     }
     const code = roomInput.trim().toUpperCase();
-    if (!/^\\d{6}$/.test(code)) return alert("房號必須是 6 位數字。");
+    if (!/^\d{6}$/.test(code)) return alert("房號必須是 6 位數字。");
     stopTimer();
     demo = null;
     remote = {
