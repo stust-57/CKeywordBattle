@@ -296,7 +296,10 @@ CKB.QR = (function () {
     const hasBroker = Boolean(host && port >= 1 && port <= 65535);
     if ((host || rawPort) && !hasBroker) return null;
     if (/[\s/?#@]/.test(host)) return null;
-    return { host, port, hasBroker };
+    const rawApi = p.get("api") || "";
+    const apiBase = normalizeApiBase(rawApi);
+    if (rawApi && !apiBase) return null;
+    return { host, port, hasBroker, apiBase };
   }
 
   function parseJoinText(raw) {
@@ -315,7 +318,10 @@ CKB.QR = (function () {
       // Reject partial or unsafe Broker metadata instead of silently downgrading it.
       if ((host || rawPort) && !hasBroker) return null;
       if (/[\s/?#@]/.test(host)) return null;
-      return { room, role, host, port, hasBroker };
+      const rawApi = p.get("api") || "";
+      const apiBase = normalizeApiBase(rawApi);
+      if (rawApi && !apiBase) return null;
+      return { room, role, host, port, hasBroker, apiBase };
     }
     const upper = t.toUpperCase();
     if (/^\d{6}$/.test(upper))
