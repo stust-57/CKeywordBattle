@@ -172,7 +172,7 @@ CKB.Task3 = (function () {
 
   function joinRemoteRoom(data) {
     const code = String((data && data.roomId) || roomInput).trim();
-    if (!/^\\d{6}$/.test(code)) throw new Error("房號必須是 6 位數字。");
+    if (!/^\d{6}$/.test(code)) throw new Error("房號必須是 6 位數字。");
     stopTimer();
     demo = null;
     remote = {
