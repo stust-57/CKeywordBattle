@@ -25,9 +25,21 @@ The static client remains hosted by GitHub Pages.
 - Game phase and score state are persisted in Durable Object storage. Alarms advance countdown, round timeout, round-end and final states.
 - Browser API calls are restricted to the configured Pages origin.
 
+## Real-time WebSocket transport
+
+The backend supports native WebSocket connections using the Workers Hibernation API.
+
+- Request a one-time 30-second ticket: POST /api/rooms/{roomId}/ws-ticket with Authorization: Bearer {token}.
+- Upgrade: GET /ws/{roomId}?ticket={ticket} with the browser WebSocket API. The ticket is consumed once and cannot be replayed.
+- Client messages: get_snapshot, ping, and player-only answer messages containing roundId, answerId, and answer.
+- Server messages: snapshot, final_result, answer_result, error, and pong.
+- Snapshots include a question prompt and four option IDs, but never expose the answer keyword ID or correct answer.
+- The browser frontend requests a fresh ticket after reconnecting and restores room state from a new snapshot. The temporary bearer token remains in page memory and is not written to local storage.
+- The final leaderboard is broadcast before the Durable Object clears room state.
+
 ## Stage boundaries
 
-This stage implements room management, temporary token validation, host start, authoritative questions, timing, answer validation and scoring. It does **not** yet implement real-time WebSocket broadcasts, reconnect/state resynchronization, final leaderboard delivery, or guaranteed zero-minute room disposal. The health endpoint therefore continues to report \`multiplayerReady: false\`.
+Stage 4 backend WebSocket implementation and CI acceptance are complete. Stage 5 migrates the Task 3 browser UI from MQTT topics to the native WebSocket protocol. Production deployment and Windows / Android / iPhone cross-device acceptance remain separate later stages. The health endpoint correctly continues to report multiplayerReady: false until those stages pass.
 
 ## Requirements and local development
 
