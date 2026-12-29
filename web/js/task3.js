@@ -20,7 +20,7 @@ CKB.Task3 = (function () {
     cfg.brokerPort = Number(location.port) || 443;
     CKB.Store.saveConfig(cfg);
   }
-  let roomInput = "RM1001";
+  let roomInput = "";
   let roleInput = "player";
   let useTls = location.protocol === "https:";
   let mqttUser = "";
