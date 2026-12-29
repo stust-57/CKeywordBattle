@@ -1,6 +1,6 @@
 # Replace PUBLIC_HOSTNAME with the HTTPS hostname supplied by the VPS
 # provider or a free dynamic-DNS hostname pointing to this VPS.
-PUBLIC_HOSTNAME {
+{$PUBLIC_HOSTNAME} {
   encode zstd gzip
 
   @mqtt path /mqtt
