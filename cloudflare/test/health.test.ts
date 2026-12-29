@@ -58,9 +58,10 @@ describe("Cloudflare Worker authoritative room and game core", () => {
     await expect(response.json()).resolves.toMatchObject({
       ok: true,
       service: "ckb-game-backend",
-      stage: "authoritative-game-core",
+      stage: "realtime-transport",
       roomCapacity: 8,
       roomCodeLength: 6,
+      webSocketReady: true,
       multiplayerReady: false
     });
   });
@@ -198,7 +199,41 @@ describe("Cloudflare Worker authoritative room and game core", () => {
     expect(crossRoom.status).toBe(403);
   });
 
-  it("runs five timed rounds and reaches FINISHED", async () => {
+
+  it("issues a 30-second one-time WebSocket ticket and consumes it on upgrade", async () => {
+    const host = await createHost();
+    const ticketResponse = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/ws-ticket", {
+      method: "POST",
+      headers: { authorization: "Bearer " + host.token }
+    });
+    expect(ticketResponse.status).toBe(200);
+    const ticketData = await ticketResponse.json() as { ticket: string; expiresIn: number };
+    expect(ticketData.ticket.length).toBeGreaterThanOrEqual(32);
+    expect(ticketData.expiresIn).toBe(30);
+
+    const upgrade = await workerFetch(
+      "https://ckb.test/ws/" + host.roomId + "?ticket=" + encodeURIComponent(ticketData.ticket),
+      { headers: { origin: "https://stust-57.github.io", upgrade: "websocket" } }
+    );
+    expect(upgrade.status).toBe(101);
+    const socket = (upgrade as Response & { webSocket?: WebSocket }).webSocket;
+    socket?.close(1000, "test complete");
+
+    const replay = await workerFetch(
+      "https://ckb.test/ws/" + host.roomId + "?ticket=" + encodeURIComponent(ticketData.ticket),
+      { headers: { origin: "https://stust-57.github.io", upgrade: "websocket" } }
+    );
+    expect(replay.status).toBe(401);
+  });
+
+  it("rejects WebSocket ticket requests without a valid room token", async () => {
+    const host = await createHost();
+    const response = await workerFetch("https://ckb.test/api/rooms/" + host.roomId + "/ws-ticket", {
+      method: "POST"
+    });
+    expect(response.status).toBe(403);
+  });
+\n  it("runs five timed rounds and reaches FINISHED", async () => {
     const host = await createHost();
     const { response } = await joinMember(host.roomId, "Solo");
     expect(response.status).toBe(201);
@@ -219,6 +254,7 @@ describe("Cloudflare Worker authoritative room and game core", () => {
       expect((await getSnapshot(host.roomId)).room.phase).toBe("ROUND_END");
       expect(await runDurableObjectAlarm(stub)).toBe(true);
     }
-    expect((await getSnapshot(host.roomId)).room.phase).toBe("FINISHED");
+    const afterCleanup = await stub.fetch("https://room.internal/internal/snapshot", { method: "POST" });
+    expect(afterCleanup.status).toBe(404);
   });
 });

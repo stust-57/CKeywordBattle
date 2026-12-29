@@ -223,10 +223,11 @@ export default {
       return json({
         ok: true,
         service: "ckb-game-backend",
-        stage: "authoritative-game-core",
+        stage: "realtime-transport",
         roomCapacity: 8,
         roomCodeLength: 6,
         tokenTtlSeconds: TOKEN_TTL_SECONDS,
+        webSocketReady: true,
         multiplayerReady: false
       }, 200, cors);
     }
@@ -235,6 +236,37 @@ export default {
       const body = await readBody(request);
       if (!body) return json({ error: "Invalid JSON body" }, 400, cors);
       return withCors(await createRoom(env, body), cors);
+    }
+
+    const ticketMatch = url.pathname.match(/^\/api\/rooms\/(\d{6})\/ws-ticket$/);
+    if (request.method === "POST" && ticketMatch) {
+      const roomId = ticketMatch[1];
+      const token = await authenticate(request, env, roomId);
+      if (!token) return withCors(json({ error: "Room authorization required" }, 403), cors);
+      const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(roomId));
+      const response = await stub.fetch("https://room.internal/internal/ws-ticket", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ playerId: token.sub })
+      });
+      return withCors(response, cors);
+    }
+
+    const wsMatch = url.pathname.match(/^\/ws\/(\d{6})$/);
+    if (request.method === "GET" && wsMatch) {
+      if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+        return withCors(json({ error: "WebSocket upgrade required" }, 426), cors);
+      }
+      if (!origin || origin !== allowedOrigin) {
+        return json({ error: "WebSocket Origin not allowed" }, 403);
+      }
+      const roomId = wsMatch[1];
+      const ticket = url.searchParams.get("ticket");
+      if (!ticket) return json({ error: "Missing WebSocket ticket" }, 401);
+      const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(roomId));
+      const internalUrl = new URL("https://room.internal/ws");
+      internalUrl.searchParams.set("ticket", ticket);
+      return stub.fetch(new Request(internalUrl, request));
     }
 
     const startMatch = url.pathname.match(/^\/api\/rooms\/(\d{6})\/start$/);
