@@ -32,19 +32,19 @@ function ensureReservations(room) {
   return room.joinReservations;
 }
 
-function activePlayerIds(room) {
+function activeMemberIds(room) {
   const ids = new Set();
   if (room.players instanceof Map) {
     for (const [id, player] of room.players) {
-      if (player && player.role === 0 && player.online) ids.add(id);
+      if (player && player.online) ids.add(id);
     }
   }
   for (const id of ensureReservations(room)) ids.add(id);
   return ids;
 }
 
-function reservePlayerSlot(room, playerId, maxPlayers) {
-  const ids = activePlayerIds(room);
+function reserveMemberSlot(room, playerId, maxPlayers) {
+  const ids = activeMemberIds(room);
   if (ids.size >= maxPlayers) return false;
   ensureReservations(room).add(playerId);
   return true;
@@ -154,7 +154,7 @@ function createCredentialApiServer({
         const room = rooms.get(roomId);
         if (!room) return json(res, 503, { error: "Unable to initialize room" }, cors);
         const playerId = `p_${randomCode(12)}`;
-        if (!reservePlayerSlot(room, playerId, maxPlayers)) {
+        if (!reserveMemberSlot(room, playerId, maxPlayers)) {
           rooms.delete(roomId);
           return json(res, 503, { error: "Unable to reserve room host slot" }, cors);
         }
@@ -203,7 +203,7 @@ function createCredentialApiServer({
           return json(res, 400, { error: "role must be player or spectator" }, cors);
 
         const playerId = `p_${randomCode(12)}`;
-        if (role === "player" && !reservePlayerSlot(room, playerId, maxPlayers))
+        if (!reserveMemberSlot(room, playerId, maxPlayers))
           return json(res, 409, { error: "房間已滿，最多 8 位玩家" }, cors);
         try {
           const issued = await issueForRoom(roomId, role, playerId);
@@ -222,4 +222,4 @@ function createCredentialApiServer({
   return server;
 }
 
-module.exports = { createCredentialApiServer, randomCode, randomRoomCode, activePlayerIds };
+module.exports = { createCredentialApiServer, randomCode, randomRoomCode, activeMemberIds };
