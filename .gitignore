@@ -13,6 +13,9 @@ passwd
 *.pem
 *.key
 
+# Cloudflare local dev vars (keep .dev.vars.example tracked)
+.dev.vars
+
 # Node.js
 server/node_modules/
 node_modules/
