@@ -11,6 +11,10 @@ function randomCode(length = 12) {
   return value;
 }
 
+function randomRoomCode() {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
 function json(res, status, body, cors = {}) {
   const payload = Buffer.from(JSON.stringify(body));
   res.writeHead(status, {
@@ -23,6 +27,29 @@ function json(res, status, body, cors = {}) {
   res.end(payload);
 }
 
+function ensureReservations(room) {
+  if (!(room.joinReservations instanceof Set)) room.joinReservations = new Set();
+  return room.joinReservations;
+}
+
+function activePlayerIds(room) {
+  const ids = new Set();
+  if (room.players instanceof Map) {
+    for (const [id, player] of room.players) {
+      if (player && player.role === 0 && player.online) ids.add(id);
+    }
+  }
+  for (const id of ensureReservations(room)) ids.add(id);
+  return ids;
+}
+
+function reservePlayerSlot(room, playerId, maxPlayers) {
+  const ids = activePlayerIds(room);
+  if (ids.size >= maxPlayers) return false;
+  ensureReservations(room).add(playerId);
+  return true;
+}
+
 function createCredentialApiServer({
   credentialManager,
   rooms,
@@ -33,6 +60,7 @@ function createCredentialApiServer({
   mqttWsPort = 8443,
   mqttWsTls = true,
   maxBodyBytes = 2048,
+  maxPlayers = 8,
   rateLimit = 30,
   rateWindowMs = 60_000
 }) {
@@ -40,6 +68,8 @@ function createCredentialApiServer({
     throw new TypeError("credentialManager is required");
   if (!(rooms instanceof Map)) throw new TypeError("rooms must be a Map");
   if (typeof createRoom !== "function") throw new TypeError("createRoom callback is required");
+  if (!Number.isInteger(maxPlayers) || maxPlayers < 1 || maxPlayers > 8)
+    throw new TypeError("maxPlayers must be an integer from 1 to 8");
 
   const buckets = new Map();
   const corsHeaders = (origin) => origin && origin === webOrigin ? {
@@ -102,11 +132,7 @@ function createCredentialApiServer({
     if (origin && origin !== webOrigin) return json(res, 403, { error: "Origin not allowed" });
     const cors = corsHeaders(origin);
     if (req.method === "OPTIONS") {
-      if (origin && origin !== webOrigin) return json(res, 403, { error: "Origin not allowed" });
-      res.writeHead(204, {
-        ...cors,
-        "access-control-max-age": "600"
-      });
+      res.writeHead(204, { ...cors, "access-control-max-age": "600" });
       return res.end();
     }
     if (!allowRequest(req.socket.remoteAddress || "unknown"))
@@ -119,24 +145,31 @@ function createCredentialApiServer({
       const body = await readBody(req);
       if (url.pathname === "/api/rooms") {
         let roomId;
-        for (let i = 0; i < 8; i++) {
-          const candidate = randomCode(12);
+        for (let i = 0; i < 100; i++) {
+          const candidate = randomRoomCode();
           if (!rooms.has(candidate)) { roomId = candidate; break; }
         }
         if (!roomId) return json(res, 503, { error: "Unable to allocate room" }, cors);
         const requestedRole = body.role === "host" ? "host" : "player";
         createRoom(roomId);
+        const room = rooms.get(roomId);
+        if (!room) return json(res, 503, { error: "Unable to initialize room" }, cors);
+        const playerId = `p_${randomCode(12)}`;
+        if (!reservePlayerSlot(room, playerId, maxPlayers)) {
+          rooms.delete(roomId);
+          return json(res, 503, { error: "Unable to reserve room host slot" }, cors);
+        }
         try {
           const issued = await issueForRoom(roomId, requestedRole);
+          // issueForRoom generates its own player id; move the reservation to it.
+          ensureReservations(room).delete(playerId);
+          ensureReservations(room).add(issued.playerId);
           if (requestedRole === "host") {
-            const room = rooms.get(roomId);
             const hostToken = randomCode(24);
-            if (room) {
-              room.hostId = issued.playerId;
-              room.presenterMode = true;
-              room.hostToken = hostToken;
-            }
-            return json(res, 201, { ...issued, hostToken });
+            room.hostId = issued.playerId;
+            room.presenterMode = true;
+            room.hostToken = hostToken;
+            return json(res, 201, { ...issued, hostToken }, cors);
           }
           return json(res, 201, issued, cors);
         } catch (err) {
@@ -145,33 +178,48 @@ function createCredentialApiServer({
         }
       }
 
-      const startMatch = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/start$/);
+      const startMatch = url.pathname.match(/^\/api\/rooms\/(\d{6})\/start$/);
       if (startMatch) {
         const roomId = startMatch[1];
         const room = rooms.get(roomId);
-        if (!room) return json(res, 404, { error: "Room not found" });
+        if (!room) return json(res, 404, { error: "Room not found" }, cors);
         const token = typeof body.hostToken === "string" ? body.hostToken : "";
         if (!room.hostToken || token.length !== room.hostToken.length ||
             !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(room.hostToken))) {
-          return json(res, 403, { error: "Invalid host token" });
+          return json(res, 403, { error: "Invalid host token" }, cors);
         }
-        if (typeof startRoom !== "function") return json(res, 501, { error: "Host start not supported" });
+        if (typeof startRoom !== "function") return json(res, 501, { error: "Host start not supported" }, cors);
         const result = startRoom(roomId);
-        if (!result || !result.ok) {
-          return json(res, result?.status || 400, { error: result?.error || "Unable to start room" });
-        }
-        return json(res, 200, { ok: true, roomId });
+        if (!result || !result.ok)
+          return json(res, result?.status || 400, { error: result?.error || "Unable to start room" }, cors);
+        return json(res, 200, { ok: true, roomId }, cors);
       }
 
-      const match = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{4,12})\/join$/);
+      const match = url.pathname.match(/^\/api\/rooms\/(\d{6})\/join$/);
       if (match) {
         const roomId = match[1];
-        if (!rooms.has(roomId)) return json(res, 404, { error: "Room not found" }, cors);
+        const room = rooms.get(roomId);
+        if (!room) return json(res, 404, { error: "Room not found" }, cors);
+        if (room.phase !== undefined && room.phase !== 0)
+          return json(res, 409, { error: "比賽已開始，無法加入此房間" }, cors);
         const role = body.role || "player";
         if (role !== "player" && role !== "spectator")
           return json(res, 400, { error: "role must be player or spectator" }, cors);
-        const issued = await issueForRoom(roomId, role);
-        return json(res, 200, issued, cors);
+
+        const playerId = `p_${randomCode(12)}`;
+        if (role === "player" && !reservePlayerSlot(room, playerId, maxPlayers))
+          return json(res, 409, { error: "房間已滿，最多 8 位玩家" }, cors);
+        try {
+          const issued = await issueForRoom(roomId, role);
+          if (role === "player") {
+            ensureReservations(room).delete(playerId);
+            ensureReservations(room).add(issued.playerId);
+          }
+          return json(res, 200, issued, cors);
+        } catch (err) {
+          ensureReservations(room).delete(playerId);
+          throw err;
+        }
       }
       return json(res, 404, { error: "Not found" }, cors);
     } catch (err) {
@@ -182,4 +230,4 @@ function createCredentialApiServer({
   return server;
 }
 
-module.exports = { createCredentialApiServer, randomCode };
+module.exports = { createCredentialApiServer, randomCode, randomRoomCode, activePlayerIds };
