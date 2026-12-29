@@ -2,7 +2,7 @@
  * C Keyword Battle - Authoritative MQTT Game Service (ckb/v1)
  *
  * Security invariants:
- *  - Credentials come ONLY from environment variables (MQTT_URL, MQTT_USER, MQTT_PASS).
+ *  - Temporary player credentials are issued by Mosquitto Dynamic Security.
  *  - Broker only transports messages; THIS service validates answers, checks
  *    spectator read-only rules, deduplicates answer_id, ignores client timestamps,
  *    and computes authoritative scores and rankings.
@@ -14,7 +14,6 @@ const mqtt = require("mqtt");
 const fs = require("fs");
 const path = require("path");
 const { createDynamicSecurityManager } = require("./dynamic_security");
-const { createEmqxCloudCredentialManager } = require("./emqx_cloud");
 const { createCredentialApiServer } = require("./credential_api");
 const { createRetainedRegistry } = require("./retained_state");
 const {
@@ -51,20 +50,12 @@ if (!MQTT_URL) {
 }
 
 const rooms = new Map();
-let credentialManager;
-if (BROKER_PROVIDER === "emqx-cloud") {
-  credentialManager = createEmqxCloudCredentialManager({
-    apiUrl: process.env.EMQX_API_URL,
-    apiKey: process.env.EMQX_API_KEY,
-    apiSecret: process.env.EMQX_API_SECRET
-  });
-} else if (BROKER_PROVIDER === "mosquitto-dynsec") {
-  credentialManager = createDynamicSecurityManager({
-    mqtt, url: DYNSEC_URL, username: DYNSEC_USER, password: DYNSEC_PASS
-  });
-} else {
-  throw new Error("BROKER_PROVIDER must be emqx-cloud or mosquitto-dynsec");
+if (BROKER_PROVIDER !== "mosquitto-dynsec") {
+  throw new Error("This W2 build supports only BROKER_PROVIDER=mosquitto-dynsec");
 }
+const credentialManager = createDynamicSecurityManager({
+  mqtt, url: DYNSEC_URL, username: DYNSEC_USER, password: DYNSEC_PASS
+});
 
 // W2.5: retained `state`/`scoreboard` outlive this process on the broker,
 // so we persist which room ids own retained data. A restarted process loads that set, tombstones each room and
