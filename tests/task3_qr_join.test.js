@@ -229,7 +229,7 @@ test("hash create link updates Broker config, requests host credentials, and con
   assert.equal(h.fetchCalls.length, 1);
   assert.match(h.fetchCalls[0].url, /\/api\/rooms$/);
   assert.equal(h.connectCalls.length, 1);
-  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:443/mqtt");
+  assert.equal(h.connectCalls[0].url, "wss://broker.example.test:8443/mqtt", "Credential API broker metadata must override QR link defaults");
 });
 
 test("lobby nickname input updates presence when not ready and disables when ready", async () => {
