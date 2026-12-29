@@ -146,14 +146,22 @@ function createEmqxCloudCredentialManager({
 
     const encodedUser = encodeURIComponent(credentials.username);
     const encodedClient = encodeURIComponent(credentials.clientId);
-    const operations = await Promise.allSettled([
-      request("DELETE", `/clients/${encodedClient}`, undefined, { allowNotFound: true }),
-      request("DELETE", `/authorization/sources/built_in_database/rules/users/${encodedUser}`, undefined, { allowNotFound: true }),
-      request("DELETE", `/authentication/password_based:built_in_database/users/${encodedUser}`, undefined, { allowNotFound: true })
-    ]);
-    const failures = operations.filter(x => x.status === "rejected");
+    const failures = [];
+    // Wait for the kick-out response before removing ACL/auth records. Deleting
+    // an authentication record alone does not terminate an already connected client.
+    for (const [method, path] of [
+      ["DELETE", `/clients/${encodedClient}`],
+      ["DELETE", `/authorization/sources/built_in_database/rules/users/${encodedUser}`],
+      ["DELETE", `/authentication/password_based:built_in_database/users/${encodedUser}`]
+    ]) {
+      try {
+        await request(method, path, undefined, { allowNotFound: true });
+      } catch (err) {
+        failures.push(err);
+      }
+    }
     if (failures.length) {
-      throw new AggregateError(failures.map(x => x.reason), "One or more EMQX temporary credential cleanup operations failed");
+      throw new AggregateError(failures, "One or more EMQX temporary credential cleanup operations failed");
     }
 
     expiryTimers.delete(credentials.username);
