@@ -1,9 +1,12 @@
-import { env, SELF } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+
+const workerFetch = (url: string, init?: RequestInit) =>
+  exports.default.fetch(new Request(url, init));
 
 describe("Cloudflare Worker room management", () => {
   it("reports room-management readiness without claiming gameplay readiness", async () => {
-    const response = await SELF.fetch("https://ckb.test/api/health");
+    const response = await workerFetch("https://ckb.test/api/health");
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       ok: true,
@@ -16,14 +19,14 @@ describe("Cloudflare Worker room management", () => {
   });
 
   it("rejects cross-origin browser requests", async () => {
-    const response = await SELF.fetch("https://ckb.test/api/health", {
+    const response = await workerFetch("https://ckb.test/api/health", {
       headers: { origin: "https://attacker.example" }
     });
     expect(response.status).toBe(403);
   });
 
   it("validates six-digit room codes", async () => {
-    const response = await SELF.fetch("https://ckb.test/api/rooms/not-a-code/join", {
+    const response = await workerFetch("https://ckb.test/api/rooms/not-a-code/join", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ displayName: "Guest" })
@@ -31,20 +34,25 @@ describe("Cloudflare Worker room management", () => {
     expect(response.status).toBe(400);
   });
 
-  it("enforces the eight-member limit under concurrent joins", async () => {
-    const roomId = "583921";
-    const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(roomId));
-
-    const created = await stub.fetch("https://room.internal/internal/create", {
+  it("creates a host token and atomically caps concurrent members at eight", async () => {
+    const createdResponse = await workerFetch("https://ckb.test/api/rooms", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ roomId, displayName: "Host" })
+      body: JSON.stringify({ displayName: "Host" })
     });
-    expect(created.status).toBe(201);
+    expect(createdResponse.status).toBe(201);
+    const created = await createdResponse.json() as {
+      roomId: string;
+      role: string;
+      token: string;
+    };
+    expect(created.roomId).toMatch(/^\d{6}$/);
+    expect(created.role).toBe("host");
+    expect(created.token.split(".")).toHaveLength(2);
 
     const attempts = await Promise.all(
       Array.from({ length: 12 }, (_, index) =>
-        stub.fetch("https://room.internal/internal/join", {
+        workerFetch("https://ckb.test/api/rooms/" + created.roomId + "/join", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -58,6 +66,7 @@ describe("Cloudflare Worker room management", () => {
     expect(attempts.filter((response) => response.status === 201)).toHaveLength(7);
     expect(attempts.filter((response) => response.status === 409)).toHaveLength(5);
 
+    const stub = env.GAME_ROOMS.get(env.GAME_ROOMS.idFromName(created.roomId));
     const snapshot = await stub.fetch("https://room.internal/internal/snapshot", {
       method: "POST"
     });
