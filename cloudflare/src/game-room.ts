@@ -445,7 +445,7 @@ export class GameRoom extends DurableObject<GameRoomEnv> {
         await this.ctx.storage.put("metadata", room);
       }
     }
-    server.send(JSON.stringify({ type: "snapshot", data: room ? publicSnapshot(room) : null }));
+    // The room-wide broadcast below also delivers the initial snapshot to this socket.
     await this.broadcastSnapshot();
     return new Response(null, { status: 101, webSocket: client });
   }
