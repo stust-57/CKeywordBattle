@@ -219,6 +219,7 @@ export class GameRoom extends DurableObject<GameRoomEnv> {
       input.answer.length > 64
     ) return json({ error: "Invalid answer payload" }, 400);
 
+    const submittedAnswer = input.answer.trim().toLowerCase();
     const now = Date.now();
     const result = await this.ctx.storage.transaction(async (txn) => {
       const room = await txn.get<RoomMetadata>("metadata");
@@ -238,7 +239,7 @@ export class GameRoom extends DurableObject<GameRoomEnv> {
       }
 
       const expected = KEYWORDS[room.currentQuestion.keyword_id];
-      const correct = input.answer.trim().toLowerCase() === expected.toLowerCase();
+      const correct = submittedAnswer === expected.toLowerCase();
       const scored = scoreAnswer(member.streak, correct);
       room.seenAnswers.push(dedupKey);
       member.answered = true;
