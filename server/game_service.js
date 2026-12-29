@@ -184,6 +184,9 @@ function startCredentialApiWhenReady() {
     rooms,
     createRoom: roomId => getOrCreateRoom(roomId, ""),
     webOrigin: process.env.WEB_ORIGIN || "",
+    mqttHost: process.env.MQTT_WS_HOST || "",
+    mqttWsPort: Number(process.env.MQTT_WS_PORT) || 8443,
+    mqttWsTls: String(process.env.MQTT_WS_TLS || "true") !== "false",
     rateLimit: Number(process.env.API_RATE_LIMIT) || 30
   });
   const port = Number(process.env.API_PORT) || 3000;
