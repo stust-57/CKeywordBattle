@@ -10,106 +10,89 @@ CKB.Task3 = (function () {
 
   let sub = "home";
   let cfg = CKB.Store.getConfig();
-  if (
-    location.protocol === "https:" &&
-    location.hostname &&
-    !/^(localhost|127(?:[.][0-9]{1,3}){3})$/i.test(location.hostname) &&
-    (!cfg.brokerHost || /^(localhost|127(?:[.][0-9]{1,3}){3})$/i.test(String(cfg.brokerHost)))
-  ) {
-    cfg.brokerHost = location.hostname;
-    cfg.brokerPort = Number(location.port) || 443;
-    CKB.Store.saveConfig(cfg);
-  }
   let roomInput = "";
   let roleInput = "player";
-  let useTls = location.protocol === "https:";
-  let mqttUser = "";
-  let mqttPass = "";
-  let mqttExpiresAt = null;
-  let pendingHostToken = "";
   let apiBase = String(cfg.apiBase || "").trim();
+  let roomToken = "";
+  let pendingHostToken = "";
   let mqttState = "offline";
   let mqttDetail = "";
-  let myId = `p_${Math.floor(Math.random() * 1e5)}`;
+  let myId = "";
   let answerSeq = 0;
-  let remote = null; // { roomId, myRole, phase, round, totalRounds, timerSec, q, board, answered, feedback, ready }
+  let remote = null;
   let demo = null;
   let timer = null;
   let elRef = null;
   let scanStream = null;
-  let pendingJoin = null;
+  let reconnectTimer = null;
+  let reconnectDelay = 1000;
+  let manualDisconnect = false;
 
   const mqttClient = CKB.MqttWs.createClient({
     onState(st, detail) {
       mqttState = st;
       mqttDetail = detail || "";
-      CKB.setStatus(`MQTT 狀態：${st}${detail ? "（" + detail + "）" : ""}`);
+      CKB.setStatus(`WebSocket 狀態：${st}${detail ? "（" + detail + "）" : ""}`);
       if (st === "connected") {
-        if (pendingJoin) {
-          const next = pendingJoin;
-          pendingJoin = null;
-          roomInput = next.room;
-          roleInput = next.role;
-          joinRemoteRoom();
-        } else if (remote) {
-          subscribeAndAnnounce(remote);
-        }
+        reconnectDelay = 1000;
+        if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
       }
-      if (elRef && sub === "home") render(elRef);
+      if (elRef) render(elRef);
     },
-    onMessage(topic, payload) {
-      if (!remote) return;
-      let msg;
-      try { msg = JSON.parse(payload); } catch { return; }
-      if (!msg || msg.protocol_version !== 1 || msg.room_id !== remote.roomId) return;
-      if (topic.endsWith("/state")) {
-        const names = ["LOBBY", "COUNTDOWN", "PLAYING", "ROUND_END", "FINISHED"];
-        remote.phase = names[msg.phase] || "LOBBY";
-        remote.round = msg.round_id || 0;
-        remote.totalRounds = msg.total_rounds || 5;
-        remote.timerSec = msg.countdown_sec || 0;
-        remote.answeredCount = Number(msg.answered_count) || 0;
-        remote.totalPlayers = Number(msg.total_players) || 0;
-        remote.correctAnswer = msg.correct_answer || "";
-        if ((remote.phase === "COUNTDOWN" && remote.myRole === "host" && sub === "lobby") ||
-            (remote.phase === "PLAYING" && sub === "lobby")) {
-          sub = "game";
-        }
-        if (remote.phase === "FINISHED") {
+    onMessage(message) {
+      if (!remote || !message || typeof message !== "object") return;
+      if (message.type === "snapshot" || message.type === "final_result") {
+        const data = message.data || {};
+        const room = data.room;
+        if (!room || room.roomId !== remote.roomId) return;
+        remote.phase = room.phase || "LOBBY";
+        remote.round = Number(room.roundId) || 0;
+        remote.totalRounds = Number(room.totalRounds) || 5;
+        remote.timeLimitMs = Number(room.timeLimitMs) || 12000;
+        remote.timerSec = room.phaseEndsAt ? Math.max(0, Math.ceil((room.phaseEndsAt - Date.now()) / 1000)) : 0;
+        remote.roundStartedAt = room.phase === "PLAYING" && room.phaseEndsAt ? room.phaseEndsAt - remote.timeLimitMs : Date.now();
+        remote.q = room.currentQuestion ? { prompt: room.currentQuestion.prompt, options: room.currentQuestion.options || [], round_id: room.roundId } : null;
+        remote.board = Array.isArray(data.scoreboard) ? data.scoreboard : [];
+        const members = Array.isArray(room.members) ? room.members : [];
+        remote.players = new Map(members.filter((m) => m.role === "player").map((m) => [
+          m.playerId, { id: m.playerId, nick: m.displayName, ready: Boolean(m.online), online: Boolean(m.online) }
+        ]));
+        const self = members.find((m) => m.playerId === myId);
+        remote.answered = Boolean(self && self.answered);
+        remote.answeredCount = members.filter((m) => m.role === "player" && m.answered).length;
+        remote.totalPlayers = members.filter((m) => m.role === "player").length;
+        if (remote.myRole === "spectator") remote.feedback = "觀戰模式（唯讀）：無法提交答案";
+        else if (remote.answered) remote.feedback = "答案已送出，等待本回合結算";
+        else if (remote.phase === "PLAYING") remote.feedback = "請點選答案";
+        if (remote.phase === "COUNTDOWN" || remote.phase === "PLAYING") sub = "game";
+        if (remote.phase === "FINISHED" || message.type === "final_result") {
           stopHostTick();
           sub = "result";
-        }
-      } else if (topic.endsWith("/question")) {
-        if (!remote.q || remote.q.round_id !== msg.round_id) remote.answered = false;
-        remote.q = msg;
-        remote.timeLimitMs = msg.time_limit_ms || 12000;
-        remote.roundStartedAt = Date.now();
-        remote.correctAnswer = "";
-        remote.feedback = remote.myRole === "spectator" ? "觀戰模式（唯讀）：無法提交答案" : "請點選答案";
-        if (remote.myRole === "host") startHostTick();
-      } else if (topic.endsWith("/scoreboard")) {
-        remote.board = msg.ranking || [];
-      } else if (topic.includes("/players/") && topic.endsWith("/presence")) {
-        if (msg.role === 0) {
-          if (msg.online) {
-            remote.players.set(msg.player_id, {
-              id: msg.player_id,
-              nick: msg.nickname || msg.player_id,
-              ready: Boolean(msg.ready)
-            });
-          } else {
-            remote.players.delete(msg.player_id);
-          }
-        }
-      }
-      if (elRef && (sub === "lobby" || sub === "game" || sub === "rank" || sub === "result"))
-        render(elRef);
+        } else if (remote.myRole === "host" && remote.phase === "PLAYING") startHostTick();
+        else stopHostTick();
+      } else if (message.type === "answer_result") {
+        remote.answered = true;
+        remote.feedback = message.correct ? `✓ 正確！+${Number(message.scoreDelta) || 0} 分（伺服器計分）` : "✗ 答錯，已由伺服器計分";
+      } else if (message.type === "error") {
+        remote.feedback = message.error || "伺服器拒絕此操作";
+      } else if (message.type === "pong") return;
+      if (elRef) render(elRef);
+    },
+    onClose() {
+      if (manualDisconnect || !roomToken || !remote || reconnectTimer) return;
+      const delay = reconnectDelay;
+      reconnectDelay = Math.min(10000, reconnectDelay * 2);
+      CKB.setStatus(`WebSocket 中斷，${Math.ceil(delay / 1000)} 秒後重新連線…`);
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connectRemoteSocket().catch((error) => CKB.setStatus("WebSocket 重新連線失敗：" + error.message));
+      }, delay);
     }
   });
 
   function credentialApiBase() {
     const value = String(apiBase || cfg.apiBase || (location.protocol === "https:" ? location.origin : "")).trim();
-    if (!value) throw new Error("尚未設定 Credential API 網址。請先部署後端服務，並填入 HTTPS API 網址；MQTT Broker 位址不能代替 Credential API。");
+    if (!value) throw new Error("尚未設定 Credential API 網址。請先部署後端服務，並填入 HTTPS API 網址；遊戲 API 網址不能代替 Credential API。");
     const parsed = new URL(value);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Credential API 必須使用 HTTPS（本機測試可使用 HTTP）。");
     return parsed.origin;
@@ -117,26 +100,20 @@ CKB.Task3 = (function () {
 
   async function requestTemporaryCredentials(room, role, create = false) {
     const base = credentialApiBase();
+    const displayName = (cfg.nickname || "Player1").trim().slice(0, 16) || "Player1";
     const endpoint = create ? `${base}/api/rooms` : `${base}/api/rooms/${encodeURIComponent(room)}/join`;
     const response = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
-      body: JSON.stringify({ role })
+      body: JSON.stringify(create ? { displayName } : { displayName, role })
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || `Credential API 錯誤（${response.status}）`);
-    if (!data.roomId || !data.playerId || !data.mqtt?.username || !data.mqtt?.password || !data.mqtt?.clientId)
-      throw new Error("Credential API 回傳資料不完整。");
+    if (!response.ok) throw new Error(data.error || `遊戲 API 錯誤（${response.status}）`);
+    if (!data.roomId || !data.playerId || !data.token || !data.role) throw new Error("遊戲 API 回傳資料不完整。");
     myId = data.playerId;
-    mqttUser = data.mqtt.username;
-    mqttPass = data.mqtt.password;
-    mqttExpiresAt = Number.isFinite(data.expiresAt) ? data.expiresAt : null;
-    if (data.mqtt.host) cfg.brokerHost = data.mqtt.host;
-    if (Number.isFinite(data.mqtt.port)) cfg.brokerPort = data.mqtt.port;
-    if (typeof data.mqtt.tls === "boolean") useTls = data.mqtt.tls;
-    CKB.Store.saveConfig(cfg);
-    pendingHostToken = typeof data.hostToken === "string" ? data.hostToken : "";
+    roomToken = data.token;
+    pendingHostToken = data.role === "host" ? data.token : "";
     roomInput = data.roomId;
     roleInput = data.role;
     return data;
@@ -148,9 +125,8 @@ CKB.Task3 = (function () {
       const base = credentialApiBase();
       const response = await fetch(`${base}/api/rooms/${encodeURIComponent(remote.roomId)}/start`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        cache: "no-store",
-        body: JSON.stringify({ hostToken: remote.hostToken })
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${remote.hostToken}` },
+        cache: "no-store"
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || `無法開始比賽（${response.status}）`);
@@ -162,74 +138,52 @@ CKB.Task3 = (function () {
 
   async function prepareAndJoinRemoteRoom(room, role, create = false) {
     try {
-      CKB.setStatus(create ? "正在建立遠端房間並取得臨時憑證…" : "正在取得房間臨時憑證…");
+      manualDisconnect = true;
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      mqttClient.disconnect();
+      manualDisconnect = false;
+      CKB.setStatus(create ? "正在建立 Cloudflare 遊戲房間…" : "正在加入 Cloudflare 遊戲房間…");
       const data = await requestTemporaryCredentials(room, role, create);
-      pendingJoin = { room: data.roomId, role: data.role };
-      if (mqttState !== "offline") mqttClient.disconnect();
-      connectMqtt();
-      CKB.setStatus(`已取得房間 ${data.roomId} 的臨時憑證，正在連線 Broker…`);
+      joinRemoteRoom(data);
+      await connectRemoteSocket();
+      CKB.setStatus(`已加入房間 ${data.roomId}，正在同步比賽狀態…`);
       if (elRef) render(elRef);
     } catch (err) {
-      pendingJoin = null;
       CKB.setStatus("遠端房間加入失敗：" + err.message);
       alert("遠端房間加入失敗：" + err.message);
     }
   }
 
-  function subscribeAndAnnounce(r) {
-    mqttClient.subscribe(`ckb/v1/rooms/${r.roomId}/state`, 1);
-    mqttClient.subscribe(`ckb/v1/rooms/${r.roomId}/question`, 1);
-    mqttClient.subscribe(`ckb/v1/rooms/${r.roomId}/scoreboard`, 1);
-    if (r.myRole === "host") {
-      mqttClient.subscribe(`ckb/v1/rooms/${r.roomId}/players/+/presence`, 1);
-    } else {
-      publishPresence(r, true);
-    }
-  }
-
-  function publishPresence(r, online) {
-    mqttClient.publish(`ckb/v1/rooms/${r.roomId}/players/${myId}/presence`, JSON.stringify({
-      protocol_version: 1,
-      room_id: r.roomId,
-      player_id: myId,
-      nickname: (cfg.nickname || "Player1").trim(),
-      role: r.myRole === "spectator" ? 1 : 0,
-      ready: r.ready,
-      online
-    }), 1, false);
-  }
-
-  function connectMqtt() {
-    const scheme = useTls ? "wss" : "ws";
-    const url = `${scheme}://${cfg.brokerHost}:${cfg.brokerPort}/mqtt`;
-    mqttClient.connect({
-      url,
-      clientId: `ckb_${myId}`,
-      username: mqttUser.trim(),
-      password: mqttPass,
-      expiresAt: mqttExpiresAt
+  async function connectRemoteSocket() {
+    if (!remote || !roomToken) throw new Error("缺少房間授權 Token");
+    const base = credentialApiBase();
+    const response = await fetch(`${base}/api/rooms/${encodeURIComponent(remote.roomId)}/ws-ticket`, {
+      method: "POST", headers: { "Authorization": `Bearer ${roomToken}` }, cache: "no-store"
     });
+    const ticketData = await response.json().catch(() => ({}));
+    if (!response.ok || !ticketData.ticket) throw new Error(ticketData.error || `無法取得 WebSocket Ticket（${response.status}）`);
+    const wsBase = base.replace(/^https:/i, "wss:").replace(/^http:/i, "ws:");
+    mqttClient.connect({ url: `${wsBase}/ws/${encodeURIComponent(remote.roomId)}?ticket=${encodeURIComponent(ticketData.ticket)}` });
   }
 
-  function joinRemoteRoom() {
-    if (mqttState !== "connected") {
-      return alert("尚未連線至 MQTT Broker。請先點擊「連線 Broker」，或使用「本機示範模式」。");
-    }
-    const code = roomInput.trim().toUpperCase();
-    if (!/^\d{6}$/.test(code)) return alert("房號必須是 6 位數字。");
+  function subscribeAndAnnounce() {}
+  function publishPresence() {}
+
+  function joinRemoteRoom(data) {
+    const code = String((data && data.roomId) || roomInput).trim();
+    if (!/^\\d{6}$/.test(code)) throw new Error("房號必須是 6 位數字。");
     stopTimer();
     demo = null;
     remote = {
-      roomId: code, myRole: roleInput, phase: "LOBBY",
+      roomId: code, myRole: (data && data.role) || roleInput, phase: "LOBBY",
       round: 0, totalRounds: 5, timerSec: 0, q: null,
-      board: [], answered: false, ready: roleInput === "spectator",
-      hostToken: roleInput === "host" ? pendingHostToken : "",
+      board: [], answered: false, ready: true,
+      hostToken: (data && data.role === "host") ? data.token : "",
       players: new Map(), answeredCount: 0, totalPlayers: 0,
       correctAnswer: "", timeLimitMs: 12000, roundStartedAt: 0,
       feedback: roleInput === "spectator" ? "觀戰模式（唯讀）" : "等待開始…"
     };
-    subscribeAndAnnounce(remote);
-    sub = roleInput === "spectator" ? "game" : "lobby";
+    sub = remote.myRole === "host" ? "lobby" : "game";
     if (elRef) render(elRef);
   }
 
@@ -381,8 +335,13 @@ CKB.Task3 = (function () {
 
   function leaveRoom() {
     stopTimer();
-    if (remote && mqttState === "connected") publishPresence(remote, false);
+    manualDisconnect = true;
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    mqttClient.disconnect();
+    manualDisconnect = false;
     remote = null;
+    roomToken = "";
+    pendingHostToken = "";
     demo = null;
     sub = "home";
     CKB.setStatus("已離開多人房間");
@@ -391,13 +350,13 @@ CKB.Task3 = (function () {
 
   function openQrShowModal() {
     const code = demo ? demo.roomId : roomInput;
-    const ckbUri = CKB.QR.buildJoinUri(cfg.brokerHost || "127.0.0.1", cfg.brokerPort || 1883, code, "player");
-    const webUrl = CKB.QR.buildWebJoinUrl(code, "player", cfg.brokerHost, cfg.brokerPort);
+    const ckbUri = CKB.QR.buildJoinUri(location.hostname, Number(location.port) || 443, code, "player");
+    const webUrl = CKB.QR.buildWebJoinUrl(code, "player");
     CKB.openModal(`房間 ${code} QR 碼`, `
       <div class="qr-wrap">
         <canvas class="qr-canvas" id="qr-show-canvas"></canvas>
         <div class="muted" style="font-size:12px;word-break:break-all;text-align:center;">${CKB.esc(webUrl)}</div>
-        ${/^(localhost|127(?:[.][0-9]{1,3}){3})(?:$|:)/i.test(String(cfg.brokerHost || "")) ? '<p class="muted" style="font-size:12px;">目前 Broker 是本機位址，其他裝置無法透過此 QR 連線。請先設定公開網域與 WSS 連接埠，再分享 QR 碼。</p>' : ""}
+        ${/^(localhost|127(?:[.][0-9]{1,3}){3})(?:$|:)/i.test(String(cfg.brokerHost || "")) ? '<p class="muted" style="font-size:12px;">目前 WebSocket 是本機位址，其他裝置無法透過此 QR 連線。請先設定公開網域與 WSS 連接埠，再分享 QR 碼。</p>' : ""}
         <div class="row">
           <button class="btn btn-primary btn-sm" id="qr-copy-web">複製網頁加入連結</button>
           <button class="btn btn-sm" id="qr-copy-ckb">複製桌機 ckb:// 連結</button>
@@ -415,7 +374,7 @@ CKB.Task3 = (function () {
   }
 
   function openCreateQrModal() {
-    const createUrl = CKB.QR.buildWebCreateUrl(cfg.brokerHost, cfg.brokerPort);
+    const createUrl = CKB.QR.buildWebCreateUrl();
     CKB.openModal("一掃即開房 QR 碼", `
       <div class="qr-wrap">
         <canvas class="qr-canvas" id="qr-create-canvas"></canvas>
@@ -435,11 +394,6 @@ CKB.Task3 = (function () {
   function handleHashCreate(hash) {
     const parsed = CKB.QR.parseCreateText(hash);
     if (!parsed) return;
-    if (parsed.hasBroker) {
-      cfg.brokerHost = parsed.host;
-      cfg.brokerPort = parsed.port;
-      CKB.Store.saveConfig(cfg);
-    }
     return prepareAndJoinRemoteRoom("", "host", true);
   }
 
@@ -448,22 +402,7 @@ CKB.Task3 = (function () {
     roleInput = parsed.role;
     CKB.closeModal();
 
-    if (parsed.hasBroker) {
-      cfg.brokerHost = parsed.host;
-      cfg.brokerPort = parsed.port;
-      CKB.Store.saveConfig(cfg);
-      return prepareAndJoinRemoteRoom(roomInput, roleInput, false);
-    }
-
-    if (mqttState === "connected" && mqttUser) {
-      joinRemoteRoom();
-      return;
-    }
-
-    pendingJoin = null;
-    sub = "home";
-    CKB.setStatus("此加入連結未包含 Broker 位址。請設定 Broker 後，再按「加入遠端房間」。");
-    if (elRef) render(elRef);
+    return prepareAndJoinRemoteRoom(roomInput, roleInput, false);
   }
 
   function openQrJoinModal() {
@@ -543,7 +482,7 @@ CKB.Task3 = (function () {
       : remote && mqttState === "connected"
         ? `<span class="tag ok">已連遠端：${remote.roomId}</span>`
         : mqttState === "connected"
-          ? `<span class="tag ok">Broker 已連線</span>`
+          ? `<span class="tag ok">WebSocket 已連線</span>`
           : mqttState === "connecting" || mqttState === "reconnecting"
             ? `<span class="tag warn">${mqttState === "connecting" ? "連線中…" : "重連中…"}</span>`
             : mqttState === "expired"
@@ -555,14 +494,12 @@ CKB.Task3 = (function () {
       body = `
         <div class="panel">
           <div class="row-between">
-            <h3 style="margin:0;">連線與房間設定（MQTT over WebSocket / WSS）</h3>
+            <h3 style="margin:0;">Cloudflare 即時連線設定（原生 WebSocket）</h3>
             ${connBadge}
           </div>
           <div class="row mt-12">
             <label>暱稱：<input class="input" id="t3-nick" value="${CKB.esc(cfg.nickname)}" style="width:150px;"></label>
-            <label>Host：<input class="input" id="t3-host" value="${CKB.esc(cfg.brokerHost)}" style="width:170px;"></label>
-            <label>Port：<input class="input" id="t3-port" type="number" value="${cfg.brokerPort}" style="width:86px;"></label>
-            <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="t3-tls" ${useTls ? "checked" : ""}>TLS (WSS)</label>
+
           </div>
           <div class="row mt-12">
             <label>Credential API（必填）：<input class="input" id="t3-api-base" value="${CKB.esc(apiBase)}" placeholder="https://your-api-domain" style="width:260px;"></label>
@@ -587,13 +524,13 @@ CKB.Task3 = (function () {
             <button class="btn" id="t3-demo-spec">本機示範（觀戰模式）</button>
           </div>
           <p class="muted mt-12" style="font-size:13px;">
-            ${mqttDetail ? `訊息：${CKB.esc(mqttDetail)} ｜ ` : ""}使用純 JS MQTT 3.1.1 over WS/WSS（零外部 CDN）；正式環境請搭配 <code>server/mosquitto.conf</code>（TLS + ACL）。帳號密碼絕不寫死在程式碼。
+            ${mqttDetail ? `訊息：${CKB.esc(mqttDetail)} ｜ ` : ""}使用 Cloudflare Worker + Durable Objects 原生 WebSocket；瀏覽器以一次性 Ticket 換取連線，分數由伺服器計算。
           </p>
         </div>`;
     } else if (sub === "lobby") {
       if (remote && remote.myRole === "host") {
         const players = Array.from(remote.players.values());
-        const joinUrl = CKB.QR.buildWebJoinUrl(remote.roomId, "player", cfg.brokerHost, cfg.brokerPort);
+        const joinUrl = CKB.QR.buildWebJoinUrl(remote.roomId, "player");
         body = `
           <div class="wg-lobby">
             <div class="panel wg-join-card">
@@ -627,7 +564,7 @@ CKB.Task3 = (function () {
               <div><strong>遠端房間：</strong><span style="color:var(--accent);font-size:20px;font-weight:700;">${remote.roomId}</span>　<span class="tag">${PHASE_TEXT[remote.phase] || remote.phase}</span></div>
               <button class="btn btn-sm" id="t3-show-qr">顯示房間 QR 碼</button>
             </div>
-            <p class="muted mt-12">已訂閱 <code>ckb/v1/rooms/${remote.roomId}/#</code>。所有玩家準備就緒後由權威服務端自動倒數開始。</p>
+            <p class="muted mt-12">已透過原生 WebSocket 同步房間狀態；房主可在玩家加入後開始比賽。</p>
             ${remote.myRole === "player" ? `<div class="row mt-12"><label>玩家名稱：<input class="input" id="t3-lobby-nick" value="${CKB.esc(cfg.nickname)}" maxlength="24" ${remote.ready || remote.phase !== "LOBBY" ? "disabled" : ""} style="width:180px;"></label></div>` : ""}
             <div class="row mt-16">
               ${remote.myRole === "player" ? `<button class="btn ${remote.ready ? "btn-primary" : ""}" id="t3-remote-ready">${remote.ready ? "取消準備" : "已準備"}</button>` : `<span class="tag warn">觀戰模式（唯讀）</span>`}
@@ -654,7 +591,7 @@ CKB.Task3 = (function () {
       }
     } else if (sub === "game") {
       if (remote && remote.myRole === "host") {
-        const kw = remote.q ? CKB.KEYWORDS[remote.q.keyword_id] : null;
+        const kw = remote.q ? { meaning: remote.q.prompt } : null;
         const rBoard = remote.board.map((p) => ({ id: p.player_id, nick: p.nickname, score: p.score, correct: p.correct }));
         if (remote.phase === "COUNTDOWN") {
           body = `
@@ -826,7 +763,7 @@ CKB.Task3 = (function () {
     const hr = el.querySelector("#t3-host-remote");
     if (hr) hr.onclick = () => prepareAndJoinRemoteRoom("", "host", true);
     const dc = el.querySelector("#t3-disconnect");
-    if (dc) dc.onclick = () => mqttClient.disconnect();
+    if (dc) dc.onclick = leaveRoom;
     const jr = el.querySelector("#t3-join-remote");
     if (jr) jr.onclick = () => prepareAndJoinRemoteRoom(roomInput, roleInput, false);
     const qj = el.querySelector("#t3-qr-join");
@@ -870,31 +807,19 @@ CKB.Task3 = (function () {
       }
     };
     const rr = el.querySelector("#t3-remote-ready");
-    if (rr) rr.onclick = () => {
-      if (lobbyNick && !remote.ready && remote.phase === "LOBBY") {
-        const nextNick = lobbyNick.value.trim() || "Player1";
-        cfg.nickname = nextNick;
-        CKB.Store.saveConfig(cfg);
-      }
-      remote.ready = !remote.ready;
-      publishPresence(remote, true);
-      render(el);
-    };
+    if (rr) rr.onclick = () => CKB.setStatus("玩家名稱在加入房間時設定；離開後重新加入即可更新。");
     el.querySelectorAll("[data-t3ropt]").forEach((b) => b.onclick = () => {
       if (!remote || remote.answered || !remote.q || remote.myRole === "spectator") return;
       const oid = remote.q.options[Number(b.dataset.t3ropt)];
       const word = CKB.KEYWORDS[oid]?.word || "";
       remote.answered = true;
       remote.feedback = "已送出答案，等待遠端權威遊戲服務計分…";
-      mqttClient.publish(`ckb/v1/rooms/${remote.roomId}/players/${myId}/answer`, JSON.stringify({
-        protocol_version: 1,
-        room_id: remote.roomId,
-        round_id: remote.q.round_id,
-        player_id: myId,
-        answer_id: `w_${++answerSeq}`,
-        question_id: remote.q.question_id,
+      mqttClient.send({
+        type: "answer",
+        roundId: remote.q.round_id,
+        answerId: `answer_${Date.now()}_${++answerSeq}`,
         answer: word
-      }), 1, false);
+      });
       render(el);
     });
     const sg = el.querySelector("#t3-start-game");
