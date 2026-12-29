@@ -49,7 +49,8 @@ CKB.Task3 = (function () {
         remote.round = Number(room.roundId) || 0;
         remote.totalRounds = Number(room.totalRounds) || 5;
         remote.timeLimitMs = Number(room.timeLimitMs) || 12000;
-        remote.timerSec = room.phaseEndsAt ? Math.max(0, Math.ceil((room.phaseEndsAt - Date.now()) / 1000)) : 0;
+        remote.phaseEndsAt = room.phaseEndsAt || 0;
+        remote.timerSec = remote.phaseEndsAt ? Math.max(0, Math.ceil((remote.phaseEndsAt - Date.now()) / 1000)) : 0;
         remote.roundStartedAt = room.phase === "PLAYING" && room.phaseEndsAt ? room.phaseEndsAt - remote.timeLimitMs : Date.now();
         remote.q = room.currentQuestion ? { prompt: room.currentQuestion.prompt, options: room.currentQuestion.options || [], round_id: room.roundId } : null;
         remote.board = Array.isArray(data.scoreboard) ? data.scoreboard : [];
@@ -79,7 +80,7 @@ CKB.Task3 = (function () {
       if (elRef) render(elRef);
     },
     onClose() {
-      if (manualDisconnect || !roomToken || !remote || reconnectTimer) return;
+      if (manualDisconnect || !roomToken || !remote || remote.phase === "FINISHED" || reconnectTimer) return;
       const delay = reconnectDelay;
       reconnectDelay = Math.min(10000, reconnectDelay * 2);
       CKB.setStatus(`WebSocket 中斷，${Math.ceil(delay / 1000)} 秒後重新連線…`);
@@ -183,7 +184,7 @@ CKB.Task3 = (function () {
       correctAnswer: "", timeLimitMs: 12000, roundStartedAt: 0,
       feedback: roleInput === "spectator" ? "觀戰模式（唯讀）" : "等待開始…"
     };
-    sub = remote.myRole === "host" ? "lobby" : "game";
+    sub = remote.myRole === "spectator" ? "game" : "lobby";
     if (elRef) render(elRef);
   }
 
@@ -194,7 +195,8 @@ CKB.Task3 = (function () {
   function startHostTick() {
     stopHostTick();
     hostTickTimer = setInterval(() => {
-      if (!remote || remote.myRole !== "host" || remote.phase !== "PLAYING") return stopHostTick();
+      if (!remote || remote.myRole !== "host" || !["COUNTDOWN", "PLAYING"].includes(remote.phase)) return stopHostTick();
+      remote.timerSec = remote.phaseEndsAt ? Math.max(0, Math.ceil((remote.phaseEndsAt - Date.now()) / 1000)) : 0;
       if (elRef && sub === "game") render(elRef);
     }, 250);
   }
@@ -565,9 +567,9 @@ CKB.Task3 = (function () {
               <button class="btn btn-sm" id="t3-show-qr">顯示房間 QR 碼</button>
             </div>
             <p class="muted mt-12">已透過原生 WebSocket 同步房間狀態；房主可在玩家加入後開始比賽。</p>
-            ${remote.myRole === "player" ? `<div class="row mt-12"><label>玩家名稱：<input class="input" id="t3-lobby-nick" value="${CKB.esc(cfg.nickname)}" maxlength="24" ${remote.ready || remote.phase !== "LOBBY" ? "disabled" : ""} style="width:180px;"></label></div>` : ""}
+            ${remote.myRole === "player" ? `<div class="row mt-12"><label>玩家名稱：<input class="input" id="t3-lobby-nick" value="${CKB.esc(cfg.nickname)}" maxlength="24" ${remote.phase !== "LOBBY" ? "disabled" : ""} style="width:180px;"></label></div>` : ""}
             <div class="row mt-16">
-              ${remote.myRole === "player" ? `<button class="btn ${remote.ready ? "btn-primary" : ""}" id="t3-remote-ready">${remote.ready ? "取消準備" : "已準備"}</button>` : `<span class="tag warn">觀戰模式（唯讀）</span>`}
+              ${remote.myRole === "player" ? `<span class="tag ok">已加入房間</span>` : `<span class="tag warn">觀戰模式（唯讀）</span>`}
               <button class="btn btn-danger" id="t3-leave">離開房間</button>
             </div>
           </div>`;
@@ -741,10 +743,6 @@ CKB.Task3 = (function () {
     el.querySelectorAll("[data-t3sub]").forEach((b) => b.onclick = () => { sub = b.dataset.t3sub; render(el); });
     const nick = el.querySelector("#t3-nick");
     if (nick) nick.onchange = () => { cfg.nickname = nick.value.trim() || "Player1"; CKB.Store.saveConfig(cfg); };
-    const host = el.querySelector("#t3-host");
-    if (host) host.onchange = () => { cfg.brokerHost = host.value.trim() || "127.0.0.1"; CKB.Store.saveConfig(cfg); };
-    const port = el.querySelector("#t3-port");
-    if (port) port.onchange = () => { cfg.brokerPort = Number(port.value) || 1883; CKB.Store.saveConfig(cfg); };
     const room = el.querySelector("#t3-room");
     if (room) room.onchange = () => { roomInput = room.value.trim() || ""; };
     const role = el.querySelector("#t3-role");
@@ -754,8 +752,6 @@ CKB.Task3 = (function () {
     if (dp) dp.onclick = () => startDemo("player", roomInput);
     const ds = el.querySelector("#t3-demo-spec");
     if (ds) ds.onclick = () => startDemo("spectator", roomInput);
-    const tls = el.querySelector("#t3-tls");
-    if (tls) tls.onchange = () => { useTls = tls.checked; };
     const api = el.querySelector("#t3-api-base");
     if (api) api.onchange = () => { apiBase = api.value.trim(); cfg.apiBase = apiBase; CKB.Store.saveConfig(cfg); };
     const cr = el.querySelector("#t3-create-remote");
@@ -775,7 +771,7 @@ CKB.Task3 = (function () {
 
     const hostCanvas = el.querySelector("#t3-host-qr-canvas");
     if (hostCanvas && remote && remote.myRole === "host") {
-      const joinUrl = CKB.QR.buildWebJoinUrl(remote.roomId, "player", cfg.brokerHost, cfg.brokerPort);
+      const joinUrl = CKB.QR.buildWebJoinUrl(remote.roomId, "player");
       CKB.QR.renderCanvas(hostCanvas, joinUrl, 240);
       const copyBtn = el.querySelector("#t3-host-copy-join");
       if (copyBtn) copyBtn.onclick = () => {
@@ -799,15 +795,13 @@ CKB.Task3 = (function () {
       lobbyNick.value = nextNick;
       cfg.nickname = nextNick;
       CKB.Store.saveConfig(cfg);
-      if (remote && !remote.ready && remote.phase === "LOBBY" && mqttState === "connected") {
-        publishPresence(remote, true);
-      } else if (demo && demo.phase === "LOBBY") {
+      if (demo && demo.phase === "LOBBY") {
         const me = demo.players.find((p) => p.id === "me");
         if (me && !me.ready) { me.nick = nextNick; render(el); }
       }
     };
     const rr = el.querySelector("#t3-remote-ready");
-    if (rr) rr.onclick = () => CKB.setStatus("玩家名稱在加入房間時設定；離開後重新加入即可更新。");
+
     el.querySelectorAll("[data-t3ropt]").forEach((b) => b.onclick = () => {
       if (!remote || remote.answered || !remote.q || remote.myRole === "spectator") return;
       const oid = remote.q.options[Number(b.dataset.t3ropt)];
