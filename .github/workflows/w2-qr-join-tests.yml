@@ -1,4 +1,5 @@
 name: W2 Task 3 QR Join Tests
+# W2 EMQX Cloud credential adapter and QR join regression coverage
 
 on:
   push:
