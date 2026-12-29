@@ -73,8 +73,8 @@ CKB.Task3 = (function () {
 
   function credentialApiBase() {
     const value = String(apiBase || cfg.apiBase || "").trim();
-    const fallback = `${useTls ? "https" : "http"}://${cfg.brokerHost}`;
-    const parsed = new URL(value || fallback);
+    if (!value) throw new Error("尚未設定 Credential API 網址。請先部署後端服務，並填入 HTTPS API 網址；MQTT Broker 位址不能代替 Credential API。");
+    const parsed = new URL(value);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Credential API 必須使用 HTTPS（本機測試可使用 HTTP）。");
     return parsed.origin;
   }
@@ -96,6 +96,10 @@ CKB.Task3 = (function () {
     mqttUser = data.mqtt.username;
     mqttPass = data.mqtt.password;
     mqttExpiresAt = Number.isFinite(data.expiresAt) ? data.expiresAt : null;
+    if (data.mqtt.host) cfg.brokerHost = data.mqtt.host;
+    if (Number.isFinite(data.mqtt.port)) cfg.brokerPort = data.mqtt.port;
+    if (typeof data.mqtt.tls === "boolean") useTls = data.mqtt.tls;
+    CKB.Store.saveConfig(cfg);
     roomInput = data.roomId;
     roleInput = data.role;
     return data;
@@ -457,7 +461,7 @@ CKB.Task3 = (function () {
             <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="t3-tls" ${useTls ? "checked" : ""}>TLS (WSS)</label>
           </div>
           <div class="row mt-12">
-            <label>Credential API（選填）：<input class="input" id="t3-api-base" value="${CKB.esc(apiBase)}" placeholder="https://your-api-domain" style="width:260px;"></label>
+            <label>Credential API（必填）：<input class="input" id="t3-api-base" value="${CKB.esc(apiBase)}" placeholder="https://your-api-domain" style="width:260px;"></label>
             <button class="btn" id="t3-disconnect" ${mqttState === "offline" ? "disabled" : ""}>中斷</button>
           </div>
           <div class="row mt-12">
