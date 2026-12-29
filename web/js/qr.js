@@ -254,33 +254,35 @@ CKB.QR = (function () {
       /^127(?:[.][0-9]{1,3}){3}$/.test(normalizedHost);
   }
 
-  function buildWebJoinUrl(room, role, host, port) {
+  function normalizeApiBase(value) {
+    const raw = String(value || "").trim();
+    if (!raw) return "";
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+      return parsed.origin;
+    } catch {
+      return "";
+    }
+  }
+
+  function buildWebJoinUrl(room, role, apiBase) {
     const base = location.href.split("#")[0];
     const params = new URLSearchParams({
       room: String(room || "").trim().toUpperCase(),
       role: role === "spectator" ? "spectator" : "player"
     });
-    const brokerHost = String(host || "").trim();
-    const brokerPort = Number(port);
-    if (brokerHost && !isLoopbackHost(brokerHost) && brokerPort >= 1 && brokerPort <= 65535) {
-      params.set("host", brokerHost);
-      params.set("port", String(brokerPort));
-    }
+    const api = normalizeApiBase(apiBase);
+    if (api) params.set("api", api);
     return `${base}#join?${params.toString()}`;
   }
 
-  function buildWebCreateUrl(host, port) {
+  function buildWebCreateUrl(apiBase) {
     const base = location.href.split("#")[0];
-    const brokerHost = String(host || "").trim();
-    const brokerPort = Number(port);
-    if (!brokerHost || isLoopbackHost(brokerHost) || !(brokerPort >= 1 && brokerPort <= 65535)) {
-      return `${base}#create`;
-    }
-    const params = new URLSearchParams({
-      host: brokerHost,
-      port: String(brokerPort)
-    });
-    return `${base}#create?${params.toString()}`;
+    const params = new URLSearchParams();
+    const api = normalizeApiBase(apiBase);
+    if (api) params.set("api", api);
+    return params.size ? `${base}#create?${params.toString()}` : `${base}#create`;
   }
 
   function parseCreateText(raw) {
