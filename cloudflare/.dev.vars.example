@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local development.
+# Do not commit secrets or production credentials.
+# ALLOWED_ORIGIN=https://stust-57.github.io
