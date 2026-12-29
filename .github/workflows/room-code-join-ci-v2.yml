@@ -1,0 +1,47 @@
+name: Room Code Join Tests v2
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "server/**"
+      - "web/js/**"
+      - "tests/**"
+      - ".github/workflows/room-code-join-ci-v2.yml"
+  push:
+    branches: [feature/room-code-join]
+    paths:
+      - "server/**"
+      - "web/js/**"
+      - "tests/**"
+      - ".github/workflows/room-code-join-ci-v2.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  node-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install server dependencies
+        working-directory: server
+        run: npm install --no-audit --no-fund
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check server/credential_api.js
+          node --check server/game_service.js
+          node --check web/js/task3.js
+          node --check web/js/qr.js
+
+      - name: Run LAN and multiplayer regression tests
+        working-directory: server
+        run: npm test
