@@ -1,3 +1,5 @@
+import { DurableObject } from "cloudflare:workers";
+
 export type RoomRole = "host" | "player" | "spectator";
 export type RoomPhase = "LOBBY" | "COUNTDOWN" | "PLAYING" | "FINISHED";
 
@@ -14,6 +16,8 @@ export interface RoomMetadata {
   createdAt: number;
   members: RoomMember[];
 }
+
+export interface GameRoomEnv {}
 
 interface InternalRequest {
   roomId?: string;
@@ -37,11 +41,9 @@ function validDisplayName(value: unknown): value is string {
     !/[\u0000-\u001f\u007f]/.test(value);
 }
 
-export class GameRoom implements DurableObject {
-  private readonly state: DurableObjectState;
-
-  constructor(state: DurableObjectState, _env: unknown) {
-    this.state = state;
+export class GameRoom extends DurableObject<GameRoomEnv> {
+  constructor(state: DurableObjectState, env: GameRoomEnv) {
+    super(state, env);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -58,7 +60,7 @@ export class GameRoom implements DurableObject {
     }
 
     if (url.pathname === "/internal/snapshot") {
-      const room = await this.state.storage.get<RoomMetadata>("metadata");
+      const room = await this.ctx.storage.get<RoomMetadata>("metadata");
       return room ? json({ room }) : json({ error: "Room not found" }, 404);
     }
 
@@ -73,7 +75,7 @@ export class GameRoom implements DurableObject {
     const playerId = crypto.randomUUID();
     const now = Date.now();
 
-    const created = await this.state.storage.transaction(async (txn) => {
+    const created = await this.ctx.storage.transaction(async (txn) => {
       const existing = await txn.get<RoomMetadata>("metadata");
       if (existing) return false;
 
@@ -105,7 +107,7 @@ export class GameRoom implements DurableObject {
     const playerId = crypto.randomUUID();
     const now = Date.now();
 
-    const result = await this.state.storage.transaction(async (txn) => {
+    const result = await this.ctx.storage.transaction(async (txn) => {
       const room = await txn.get<RoomMetadata>("metadata");
       if (!room) return { error: "ROOM_NOT_FOUND", status: 404 as const };
       if (room.phase !== "LOBBY") return { error: "ROOM_CLOSED", status: 409 as const };

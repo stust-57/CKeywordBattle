@@ -3,10 +3,12 @@ import { GameRoom } from "./game-room";
 
 export { GameRoom };
 
-export interface Env {
-  GAME_ROOMS: DurableObjectNamespace<GameRoom>;
-  ALLOWED_ORIGIN?: string;
-  TOKEN_SECRET?: string;
+declare global {
+  interface Env {
+    GAME_ROOMS: DurableObjectNamespace<GameRoom>;
+    ALLOWED_ORIGIN?: string;
+    TOKEN_SECRET?: string;
+  }
 }
 
 const DEFAULT_ORIGIN = "https://stust-57.github.io";

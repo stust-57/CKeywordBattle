@@ -1,8 +1,12 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
-const workerFetch = (url: string, init?: RequestInit) =>
-  exports.default.fetch(new Request(url, init));
+const worker = exports as unknown as {
+  default: { fetch(request: Request): Promise<Response> };
+};
+
+const workerFetch = (url: string, init?: RequestInit): Promise<Response> =>
+  worker.default.fetch(new Request(url, init));
 
 describe("Cloudflare Worker room management", () => {
   it("reports room-management readiness without claiming gameplay readiness", async () => {
@@ -50,7 +54,7 @@ describe("Cloudflare Worker room management", () => {
     expect(created.role).toBe("host");
     expect(created.token.split(".")).toHaveLength(2);
 
-    const attempts = await Promise.all(
+    const attempts: Response[] = await Promise.all(
       Array.from({ length: 12 }, (_, index) =>
         workerFetch("https://ckb.test/api/rooms/" + created.roomId + "/join", {
           method: "POST",
