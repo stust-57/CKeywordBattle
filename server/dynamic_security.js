@@ -6,7 +6,7 @@ const CONTROL_TOPIC = "$CONTROL/dynamic-security/v1";
 const RESPONSE_TOPIC = "$CONTROL/dynamic-security/v1/response";
 
 function validRoomId(value) {
-  return typeof value === "string" && /^[A-Z0-9]{4,12}$/.test(value);
+  return typeof value === "string" && /^\d{6}$/.test(value);
 }
 
 function validPlayerId(value) {
