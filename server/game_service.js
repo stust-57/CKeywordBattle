@@ -14,6 +14,7 @@ const mqtt = require("mqtt");
 const fs = require("fs");
 const path = require("path");
 const { createDynamicSecurityManager } = require("./dynamic_security");
+const { validRoomId, parsePlayerTopic } = require("./room_id");
 const { createCredentialApiServer } = require("./credential_api");
 const { createRetainedRegistry } = require("./retained_state");
 const {
@@ -68,7 +69,6 @@ const stateRegistry = createRetainedRegistry({
   logError: (m) => console.error(m)
 });
 
-function validRoomId(s) { return typeof s === "string" && /^\d{6}$/.test(s); }
 function validPlayerId(s) { return typeof s === "string" && /^[A-Za-z0-9_-]{1,24}$/.test(s); }
 function validNick(s) {
   return typeof s === "string" && s.trim().length >= 1 && Buffer.byteLength(s, "utf8") <= 32 &&
