@@ -9,6 +9,7 @@ CKB.MqttWs = (function () {
     let ws = null;
     let state = "offline";
     let manualClose = false;
+    let heartbeatTimer = null;
     let lastOpts = opts || {};
 
     function emit(next, detail) {
@@ -19,6 +20,7 @@ CKB.MqttWs = (function () {
     function connect(nextOpts) {
       if (nextOpts) lastOpts = { ...lastOpts, ...nextOpts };
       manualClose = false;
+      if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
       if (ws) {
         try { ws.close(1000, "Replaced connection"); } catch {}
       }
@@ -33,6 +35,7 @@ CKB.MqttWs = (function () {
       ws.onopen = () => {
         emit("connected", "WebSocket 已連線");
         send({ type: "get_snapshot" });
+        heartbeatTimer = setInterval(() => send({ type: "ping" }), 20000);
       };
       ws.onmessage = (event) => {
         let message;
@@ -48,6 +51,7 @@ CKB.MqttWs = (function () {
         if (!manualClose) emit("error", "WebSocket 連線發生錯誤");
       };
       ws.onclose = (event) => {
+        if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
         ws = null;
         if (manualClose) emit("offline", "已中斷連線");
         else emit("disconnected", event.reason || "連線中斷");
@@ -67,6 +71,7 @@ CKB.MqttWs = (function () {
 
     function disconnect() {
       manualClose = true;
+      if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
       if (ws) {
         try { ws.close(1000, "Client left room"); } catch {}
         ws = null;
