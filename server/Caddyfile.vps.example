@@ -1,0 +1,15 @@
+# Replace PUBLIC_HOSTNAME with the HTTPS hostname supplied by the VPS
+# provider or a free dynamic-DNS hostname pointing to this VPS.
+PUBLIC_HOSTNAME {
+  encode zstd gzip
+
+  @mqtt path /mqtt
+  reverse_proxy @mqtt 127.0.0.1:9001
+
+  handle /api/* {
+    reverse_proxy 127.0.0.1:3000
+  }
+
+  root * /opt/ckb/web
+  file_server
+}
