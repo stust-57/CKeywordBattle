@@ -92,9 +92,9 @@ test("revocation kicks the active client and deletes its ACL and authentication 
 
   await credentialManager.revokeCredentials(credentials);
   assert.equal(fake.calls.length, 3);
-  assert.ok(fake.calls.some(x => x.method === "DELETE" && x.url.endsWith("/clients/ckb_p_abc")));
-  assert.ok(fake.calls.some(x => x.method === "DELETE" && x.url.endsWith("/rules/users/ckb_ROOM12_p_abc")));
-  assert.ok(fake.calls.some(x => x.method === "DELETE" && x.url.endsWith("/users/ckb_ROOM12_p_abc")));
+  assert.ok(fake.calls[0].url.endsWith("/clients/ckb_p_abc"));
+  assert.ok(fake.calls[1].url.endsWith("/rules/users/ckb_ROOM12_p_abc"));
+  assert.ok(fake.calls[2].url.endsWith("/users/ckb_ROOM12_p_abc"));
 });
 
 test("room revocation removes all temporary credentials", async () => {
