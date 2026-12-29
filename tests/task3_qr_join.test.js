@@ -75,7 +75,7 @@ function createHarness() {
       fetchCalls.push({ url, options });
       const tail = String(url).split("/api/rooms/")[1] || "";
       const match = tail.endsWith("/join") ? tail.slice(0, -5) : null;
-      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match || "NEW583921", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123", host: "broker.example.test", port: 8443, tls: true }, expiresAt: 1800000000000 }; } };
+      return { ok: true, status: match ? 200 : 201, async json() { return { roomId: match || "583920", playerId: "p_test123", role: JSON.parse(options.body).role || "player", mqtt: { username: "ckb_temp", password: "temp-pass", clientId: "ckb_p_test123", host: "broker.example.test", port: 8443, tls: true }, expiresAt: 1800000000000 }; } };
     },
     document: { getElementById: element },
     URLSearchParams,
@@ -155,7 +155,7 @@ test("remote room creation requests host credentials before MQTT connection", as
   assert.equal(h.connectCalls[0].username, "ckb_temp");
   assert.equal(h.timers.length, 0);
   h.mqttConnected();
-  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/NEW583921/state"));
+  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/583920/state"));
 });
 
 test("legacy room-only links never silently enter local demo mode", async () => {
@@ -265,10 +265,10 @@ test("Wayground host presenter mode renders lobby players, triggers start API, a
   assert.equal(JSON.parse(h.fetchCalls[0].options.body).role, "host");
   h.mqttConnected();
 
-  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/NEW583921/players/+/presence"));
+  assert.ok(h.subscribeCalls.some(x => x.topic === "ckb/v1/rooms/583920/players/+/presence"));
   assert.match(h.root.innerHTML, /id="t3-host-start"/);
 
   const onMsg = h.connectCalls.length ? null : null;
   // Simulate player joining via presence and scoreboard/state updates
-  assert.match(h.root.innerHTML, /NEW583921/);
+  assert.match(h.root.innerHTML, /583920/);
 });
