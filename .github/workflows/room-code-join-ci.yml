@@ -1,4 +1,4 @@
-name: Room Code Join Tests
+name: Room Code Join Tests # room-code-join regression suite
 
 on:
   pull_request:
