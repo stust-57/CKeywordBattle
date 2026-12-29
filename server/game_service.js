@@ -66,9 +66,8 @@ if (BROKER_PROVIDER === "emqx-cloud") {
   throw new Error("BROKER_PROVIDER must be emqx-cloud or mosquitto-dynsec");
 }
 
-// W2.5: retained `state`/`scoreboard` outlive this process (mosquitto
-// `persistence true` writes them to disk), so we persist which room ids own
-// retained data. A restarted process loads that set, tombstones each room and
+// W2.5: retained `state`/`scoreboard` outlive this process on the broker,
+// so we persist which room ids own retained data. A restarted process loads that set, tombstones each room and
 // revokes its credentials, then starts clean. Path via CKB_STATE_FILE.
 const STATE_FILE = process.env.CKB_STATE_FILE || "/var/lib/ckb-service/rooms.json";
 const stateRegistry = createRetainedRegistry({
@@ -185,12 +184,12 @@ const client = mqtt.connect(MQTT_URL, {
 });
 
 let brokerConnected = false;
-let dynsecReady = false;
+let credentialManagerReady = false;
 let apiStarted = false;
 let didStartupCleanup = false;
 
 function startCredentialApiWhenReady() {
-  if (!brokerConnected || !dynsecReady || apiStarted) return;
+  if (!brokerConnected || !credentialManagerReady || apiStarted) return;
   if (!process.env.MQTT_WS_HOST) {
     console.error("[ckb-api] MQTT_WS_HOST is required; refusing to issue credentials without a broker WebSocket endpoint.");
     return;
@@ -216,7 +215,7 @@ function startCredentialApiWhenReady() {
 // retained topics and revoke its credentials, then reset the registry. Runs
 // exactly once; later reconnects are no-ops.
 async function runStartupCleanup() {
-  if (didStartupCleanup || !brokerConnected || !dynsecReady) return;
+  if (didStartupCleanup || !brokerConnected || !credentialManagerReady) return;
   didStartupCleanup = true;
   const staleIds = stateRegistry.load();
   if (staleIds.length > 0) {
@@ -232,7 +231,7 @@ async function runStartupCleanup() {
 }
 
 async function onReady() {
-  if (!brokerConnected || !dynsecReady) return;
+  if (!brokerConnected || !credentialManagerReady) return;
   await runStartupCleanup();
   startCredentialApiWhenReady();
 }
@@ -248,10 +247,10 @@ client.on("connect", () => {
 client.on("error", (err) => console.error("[ckb-service] MQTT error:", err.message));
 
 credentialManager.ready.then(() => {
-  dynsecReady = true;
+  credentialManagerReady = true;
   onReady();
 }).catch(err => {
-  console.error("[ckb-api] Dynamic Security initialization failed:", err.message);
+  console.error("[ckb-api] Credential manager initialization failed:", err.message);
   process.exit(1);
 });
 
