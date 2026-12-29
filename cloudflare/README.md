@@ -65,4 +65,4 @@ For local development, configure both values in \`.dev.vars\`. For future remote
 
 ## Deployment
 
-Remote deployment remains disabled until WebSocket transport, reconnect, final scoreboard delivery and room cleanup are complete. Configure the Worker name, allowed Pages origin, Durable Object migration and production secrets before deployment.
+Remote deployment remains disabled until the frontend migration is complete and the combined build passes acceptance. Configure the Worker name, allowed Pages origin, Durable Object migration and production secrets before deployment; then test Windows, Android and iPhone browsers against the deployed service.
