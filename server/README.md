@@ -71,6 +71,9 @@ node game_service.js
 | `WEB_ORIGIN` | 前端（瀏覽器）使用 API 時必填 | 空 | 允許呼叫 Credential API 的網頁來源（CORS）。未設定時，任何帶 `Origin` 標頭的瀏覽器請求都會收到 403；無 Origin 的伺服器端呼叫（curl）仍可通行。 |
 | `API_HOST` / `API_PORT` | 否 | `127.0.0.1` / `3000` | Credential API 監聽位址。公開部署需 `API_HOST=0.0.0.0` 並由反向代理／防火牆保護。 |
 | `API_RATE_LIMIT` | 否 | `30` | 每 IP 每分鐘最多請求數。 |
+| `MQTT_WS_HOST` | 是（Web 版） | — | 公開 Broker 網域，不含協定。API 會將此值回傳前端。 |
+| `MQTT_WS_PORT` | 否 | `8443` | Mosquitto WSS listener 連接埠。 |
+| `MQTT_WS_TLS` | 否 | `true` | 正式環境必須使用 WSS。 |
 | `CKB_STATE_FILE` | 否 | `/var/lib/ckb-service/rooms.json` | W2.5：service 持久化「目前擁有 retained 資料的 room id」清單。service 啟動時讀出上一個世代的房間、逐一 tombstone 其 retained `state`/`scoreboard` 並撤銷憑證，再重置為空；房間建立／清理時即時更新。需可寫目錄（`mkdir -p` 由 service 自動建立）。 |
 
 > **啟動順序**：Credential API 在「Broker 已連線」且「Dynamic Security 已就緒」之後才會監聽；
@@ -122,3 +125,12 @@ node game_service.js
 > - `$CONTROL` 存取需由「靜態 ACL」先給管理帳號（plugin 自身 ACL 永不 fall-through 到 `$CONTROL`，且不能自己簽發第一份管理憑證）。`server/acl.conf` 目前**沒有** `ckb_dynsec_admin` 的 `$CONTROL` 條目，公開部署（W2.7）前需補上或明令部署者自加。
 > - dynsec data store `dynsec.json` 須預建（0-byte 即可），缺檔 plugin 不啟動。
 > - Windows 上 dynsec 落盤用 `rename(tmp,target)` 對已存在目標回 EEXIST → `dynsec.json` 事實上不更新；記憶體態照樣運作，重啟後所有動態憑證消失（對暫時憑證屬正確行為）。
+
+
+## 7. W2 Credential API 設定補充
+
+Web 版任務 3 的「Credential API」欄位必須填入後端 API 的 HTTPS origin（例如 `https://api.example.com`），不可填 MQTT Broker 網址。API 會在憑證回應中提供 `mqtt.host`、`mqtt.port` 與 `mqtt.tls`，前端依此連線，不再把 Broker Host 當作 API fallback。
+
+Mosquitto WSS listener 範本使用 `8443`。請將 `MQTT_WS_HOST` 設為同一個公開 DNS 名稱，並確認其 TLS 憑證涵蓋該名稱。GitHub Pages 本身只提供靜態前端，不會執行此 Credential API 或 MQTT Broker。
+
+範例環境變數請參考 `.env.example`。部署時請把 `WEB_ORIGIN=https://stust-57.github.io`、`MQTT_WS_HOST`、`MQTT_WS_PORT=8443`、`MQTT_WS_TLS=true` 與既有 MQTT/Dynamic Security 機密設定一併放在後端環境變數。
