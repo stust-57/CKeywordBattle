@@ -69,7 +69,7 @@ CKB.Task3 = (function () {
         if (remote.phase === "FINISHED" || message.type === "final_result") {
           stopHostTick();
           sub = "result";
-        } else if (remote.myRole === "host" && remote.phase === "PLAYING") startHostTick();
+        } else if (remote.myRole === "host" && ["COUNTDOWN", "PLAYING"].includes(remote.phase)) startHostTick();
         else stopHostTick();
       } else if (message.type === "answer_result") {
         remote.answered = true;
