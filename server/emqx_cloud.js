@@ -62,7 +62,7 @@ function createEmqxCloudCredentialManager({
   if (parsed.protocol !== "https:") {
     throw new Error("EMQX_API_URL must use HTTPS");
   }
-  const apiPath = parsed.pathname.replace(/\\/+$/, "");
+  const apiPath = parsed.pathname.replace(/\/+$/, "");
   if (apiPath && apiPath !== "/api/v5") {
     throw new Error("EMQX_API_URL must be a host URL, optionally ending in /api/v5");
   }
